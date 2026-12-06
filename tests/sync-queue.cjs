@@ -2,7 +2,7 @@ const {JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path'),a
 const tick=()=>new Promise(r=>setTimeout(r,10));
 (async()=>{
  const dom=new JSDOM(read('index.html'),{url:'https://example.test/',runScripts:'outside-only'}),w=dom.window,d=w.document;
- w.scrollTo=()=>{};w.confirm=()=>true;w.HTMLDialogElement.prototype.showModal=function(){};w.MINDTRACK_CONFIG={};const releases=[],uploads=[];
+ w.navigator.locks=require('./test-locks.js')();w.scrollTo=()=>{};w.confirm=()=>true;w.HTMLDialogElement.prototype.showModal=function(){};w.MINDTRACK_CONFIG={};const releases=[],uploads=[];
  w.MindTrackCloud=class{async identify(){this.userId='test';}async enroll(){}async upload(e,deleted){uploads.push(JSON.parse(JSON.stringify({e,deleted})));await new Promise(r=>releases.push(r));return e;}async load(){return []}};
  w.mindtrackAccount={userId:'test',ownerId:null,cloud:new w.MindTrackCloud()};
  w.eval(read('core.js'));w.eval(read('reminders.js'));w.eval(read('extras.js')+'\n'+read('app.js'));
@@ -17,7 +17,7 @@ const tick=()=>new Promise(r=>setTimeout(r,10));
  s=JSON.parse(w.localStorage.getItem('mindtrack.state.v2.test'));assert.equal(s.entries[0].dirty,true);
  releases.shift()();await tick();s=JSON.parse(w.localStorage.getItem('mindtrack.state.v2.test'));assert.equal(s.entries[0].dirty,false);
  assert.ok(s.entries[0].eveningRecordedAt);assert.match(d.getElementById('eveningStatus').textContent,/Odesláno/);
- d.getElementById('morningChoice').click();wheel('sleepH',8);wheel('sleepM',15);assert.ok(w.localStorage.getItem('mindtrack.drafts.v4.test'));
+ d.getElementById('morningChoice').click();wheel('sleepH',8);wheel('sleepM',15);assert.ok(w.localStorage.getItem('mindtrack.drafts.v4.test.'+d.getElementById('date').value+':morning'));
  d.getElementById('rangeDays').value='30';d.getElementById('rangeDays').dispatchEvent(new w.Event('change'));assert.match(d.getElementById('rangeLabel').textContent,/30/);
  assert.ok(d.querySelectorAll('[data-calendar]').length>=28);
  dom.window.close();console.log('Sync queue: passed (in-flight edits, retry queue, exact acknowledgements, timestamp, persistent draft, calendar/range)');

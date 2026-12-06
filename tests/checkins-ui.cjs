@@ -4,7 +4,7 @@ const root=path.resolve(__dirname,'..'),read=n=>fs.readFileSync(path.join(root,n
 const key='mindtrack.state.v2.test';
 function boot(saved){
  const dom=new JSDOM(read('index.html'),{url:'https://example.test/',runScripts:'outside-only'}),w=dom.window;
- w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};w.scrollTo=()=>{};w.confirm=()=>true;w.MINDTRACK_CONFIG={};
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};w.navigator.locks=require('./test-locks.js')();w.scrollTo=()=>{};w.confirm=()=>true;w.MINDTRACK_CONFIG={};
  const uploads=[];
  w.MindTrackCloud=class{async identify(){this.userId='test';return 'test'}async enroll(){}async upload(entries){uploads.push(JSON.parse(JSON.stringify(entries)));}};
  if(saved)w.localStorage.setItem(key,JSON.stringify(saved));
@@ -38,10 +38,10 @@ function submit(t){t.d.getElementById('entryForm').dispatchEvent(new t.w.Event('
  assert.equal(t.w.average(s.entries,"sleepHours"),7.5);
  t.d.getElementById('eveningChoice').click();wheel(t,'socialM',30);submit(t);await settle();
  assert.equal(t.state().entries.length,2);assert.equal(t.state().entries.find(e=>e.date===C.today()).socialMinutes,150);
- const offline=boot({...t.state(),consent:false});offline.d.getElementById('morningChoice').click();wheel(offline,'sleepM',45);submit(offline);await settle();assert.equal(offline.uploads.length,0);
+ const offline=boot({...t.state(),consent:false});offline.d.getElementById('morningChoice').click();wheel(offline,'sleepM',45);submit(offline);await settle();assert.equal(offline.uploads.length,1);assert.deepEqual(offline.uploads[0][0].changedParts,['morning']);
  // Existing v2/v3 records remain; opening/editing one half never erases the other.
  const legacy=boot({entries:[{schemaVersion:2,date:C.yesterday(),socialMinutes:80,mood:4,sleepHours:8,sleepQuality:3,bedMinutes:20}],deleted:[],consent:false,ownerId:null});
- legacy.d.getElementById('morningChoice').click();assert.equal(legacy.d.getElementById('sleepH').value,'8');choose(legacy,'beforeBed','no');submit(legacy);
+ legacy.d.getElementById('morningChoice').click();assert.equal(legacy.d.getElementById('sleepH').value,'8');choose(legacy,'beforeBed','no');submit(legacy);await settle();
  assert.equal(legacy.state().entries[0].socialMinutes,80);assert.equal(legacy.state().entries[0].schemaVersion,4);
  for(const x of [t,offline,legacy])x.dom.window.close();
  console.log('UI check-ins: passed (morning-first, partial upload, merge, edits, drafts, null averages, consent, legacy)');

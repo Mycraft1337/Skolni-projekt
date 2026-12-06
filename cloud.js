@@ -50,7 +50,18 @@
     async upload(entries, deleted) {
       // Tombstones remain locally until the entire operation succeeds; retries are idempotent.
       for(const day of deleted) {const r=await this.client.from('mindtrack_entries').delete().eq('user_id',this.userId).eq('day',day);if(r.error)throw r.error;}
-      const saved=[];for(const e of entries){const r=await this.client.rpc('mindtrack_save_entry',{p_record:root.MindTrackCore.row(e,this.userId),p_parts:e.changedParts||['morning','evening']});if(r.error)throw r.error;const row=Array.isArray(r.data)?r.data[0]:r.data;if(!row?.day)throw Error('Server nevrátil potvrzení zápisu.');saved.push(root.MindTrackCore.fromRow(row));}return saved;
+      const core=root.MindTrackCore, saved=[];
+      for(const entry of entries){
+        const parts=entry.changedParts||core.presentParts(entry);
+        // Postgres uses the supplied row on INSERT, even with partial-update flags.
+        const record=core.row(core.copyParts({},entry,parts),this.userId);
+        const result=await this.client.rpc('mindtrack_save_entry',{p_record:record,p_parts:parts});
+        if(result.error)throw result.error;
+        const row=Array.isArray(result.data)?result.data[0]:result.data;
+        if(!row?.day)throw Error('Server nevrátil potvrzení zápisu.');
+        saved.push(core.fromRow(row));
+      }
+      return saved;
     }
     async load() {
       const rows=[];for(let offset=0;;offset+=500){const r=await this.client.from('mindtrack_entries').select('*').eq('user_id',this.userId).order('day').range(offset,offset+499);if(r.error)throw r.error;rows.push(...r.data.map(root.MindTrackCore.fromRow));if(r.data.length<500)return rows;}

@@ -1,45 +1,154 @@
 const C=MindTrackCore, $=id=>document.getElementById(id), KEY='mindtrack.state.v2.'+window.mindtrackAccount.userId;
-let state={entries:[],deleted:[],consent:true,ownerId:window.mindtrackAccount.ownerId},toastTimer,busy=false,syncing=false,syncAgain=false,retryTimer;
-let rangeDays=7;
-try {const saved=JSON.parse(localStorage.getItem(KEY));if(saved && Array.isArray(saved.entries))state=saved;}catch{}
-let entries=state.entries;
 const cloud=window.mindtrackAccount.cloud;
-function updateSharingNotice(){ $('sharingNotice').textContent=state.consent?'Uložením se odpovědi automaticky odešlou autorovi školního projektu pod náhodným kódem, bez jména a e-mailu.':'Odesílání je vypnuté. Odpovědi se uloží pouze do tohoto prohlížeče.';}
-function saveEntries(){updateSharingNotice();entries.sort((a,b)=>b.date.localeCompare(a.date));state.entries=entries;localStorage.setItem(KEY,JSON.stringify(state));}
+let state, entries, toastTimer, busy=false, syncing=false, retryTimer, rangeDays=7;
+
+function readState(){
+ let saved;
+ try{saved=JSON.parse(localStorage.getItem(KEY));}catch{}
+ state=(Array.isArray(saved?.entries)?saved:null)||{entries:[],deleted:[],ownerId:window.mindtrackAccount.ownerId};
+ entries=state.entries;
+ // Records saved while sharing was paused must never enter the new upload queue.
+ if(state.consent===false){
+  for(const entry of entries){
+   entry.keepIfMissing=true;
+   if(entry.dirty||entry.localOnly)entry.localParts=entry.changedParts||C.presentParts(entry);
+   entry.dirty=false;
+   delete entry.changedParts;
+  }
+  state.hiddenDates=state.deleted;
+  state.deleted=[];
+ }
+ delete state.consent;
+ for(const entry of entries){
+  if(entry.localOnly){
+   entry.localParts=C.presentParts(entry);
+   delete entry.localOnly;
+  }
+ }
+}
+readState();
+
+// On browsers without Web Locks, exclusive IndexedDB transactions provide
+// the same ordering. Separate databases let local edits proceed during uploads.
+const lockDatabases={};
+async function lock(name, action){
+ if(navigator.locks)return navigator.locks.request(KEY+'.'+name,action);
+ if(!lockDatabases[name]){
+  lockDatabases[name]=new Promise((resolve,reject)=>{
+   const open=indexedDB.open(KEY+'.lock.'+name,1);
+   open.onupgradeneeded=()=>open.result.createObjectStore(name);
+   open.onsuccess=()=>resolve(open.result);
+   open.onerror=()=>reject(open.error);
+  }).catch(error=>{delete lockDatabases[name];throw error;});
+ }
+ const db=await lockDatabases[name];
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(name,'readwrite'), store=tx.objectStore(name);
+  let done=false,result,failure;
+  // Keep the transaction active across asynchronous work. Start only after
+  // its first request succeeds, when this tab actually holds the lock.
+  const keepAlive=()=>{if(!done)store.get(0).onsuccess=keepAlive;};
+  store.get(0).onsuccess=()=>{
+   keepAlive();
+   Promise.resolve().then(action).then(value=>{result=value;done=true;},error=>{failure=error;done=true;});
+  };
+  tx.oncomplete=()=>failure?reject(failure):resolve(result);
+  tx.onabort=()=>reject(tx.error||Error('Ukládání bylo přerušeno.'));
+ });
+}
+
+function changeState(action){
+ return lock('state',async()=>{
+  readState();
+  try{
+   await action();
+   entries.sort((a,b)=>b.date.localeCompare(a.date));
+   state.entries=entries;
+   localStorage.setItem(KEY,JSON.stringify(state));
+  }catch(error){readState();throw error;}
+ });
+}
+window.addEventListener('storage',event=>{
+ if(event.key===KEY){readState();refreshStatus();if(hasPending()&&!retryTimer)sync();}
+});
+
 function status(message){$('syncStatus').textContent=message;}
-function entrySyncLabel(e){if(e.localOnly)return 'Uloženo v zařízení';return e.dirty?(state.consent?'Čeká na odeslání':'Uloženo v zařízení'):'Odesláno';}
+function entrySyncLabel(e,part){
+ if(part ? C.pendingParts(e).includes(part) : e.dirty)return 'Čeká na odeslání';
+ if(part ? e.localParts?.includes(part) : e.localParts?.length){
+  return !part && e.localParts.length<C.presentParts(e).length ? 'Částečně v zařízení' : 'Uloženo v zařízení';
+ }
+ return 'Odesláno';
+}
 function refreshStatus(){renderDashboard();renderHistory();if(C.validDate($('date').value))updateChoices();}
 function queueDelete(day){state.deleted=[...new Set([...state.deleted,day])];state.deletionVersions=state.deletionVersions||{};state.deletionVersions[day]=crypto.randomUUID();}
-async function sync(){
- if(syncing){syncAgain=true;return;}
- if(busy||!state.consent||(!entries.some(e=>e.dirty)&&!state.deleted.length))return;
- syncing=true;syncAgain=false;clearTimeout(retryTimer);status('Odesílám změny…');let success=false;
- const batch=entries.filter(e=>e.dirty).map(e=>JSON.parse(JSON.stringify(e)));
+function hasPending(){return entries.some(e=>e.dirty)||state.deleted.length>0;}
+
+function overlayLocal(remote, local, pending){
+ const privateParts=local.localParts||[];
+ const result=C.copyParts(remote||{},local,[...privateParts,...pending]);
+ return {...result,dirty:pending.length>0,changedParts:pending,localParts:privateParts};
+}
+
+async function uploadPending(){
+ readState();
+ const batch=entries.filter(e=>e.dirty);
  const deleted=[...state.deleted],versions={...state.deletionVersions};
- try{
-  await cloud.identify(state.ownerId);state.ownerId=cloud.userId;saveEntries();await cloud.enroll();
-  if(!state.consent)return;
-  const saved=await cloud.upload(batch,deleted)||[];
-  for(const sent of batch){const current=entries.find(e=>e.date===sent.date);if(current&&JSON.stringify(current)===JSON.stringify(sent)){const server=saved.find(e=>e.date===sent.date);Object.assign(current,server||{}, {dirty:false,localOnly:false});delete current.changedParts;}}
-  state.deleted=state.deleted.filter(d=>!deleted.includes(d)||state.deletionVersions?.[d]!==versions[d]);
-  saveEntries();status('Změny byly odeslány.');success=true;
- }catch(e){status('Uloženo v zařízení. Čeká na připojení: '+e.message);}
- finally{syncing=false;refreshStatus();if(state.consent){if(success&&(syncAgain||entries.some(e=>e.dirty)||state.deleted.length))queueMicrotask(sync);else if(!success)retryTimer=setTimeout(sync,30000);}}
+ if(!batch.length&&!deleted.length)return;
+ status('Odesílám změny…');
+ await cloud.identify(state.ownerId);
+ await cloud.enroll();
+ const saved=await cloud.upload(batch,deleted)||[];
+ await changeState(()=>{
+  state.ownerId=cloud.userId;
+  for(const sent of batch){
+   const index=entries.findIndex(e=>e.date===sent.date);
+   if(index<0)continue;
+   const current=entries[index], sentParts=C.pendingParts(sent);
+   const stillPending=C.pendingParts(current).filter(part=>!sentParts.includes(part)||
+    JSON.stringify(C.copyParts({},current,[part]))!==JSON.stringify(C.copyParts({},sent,[part])));
+   entries[index]=overlayLocal(saved.find(e=>e.date===sent.date)||sent,current,stillPending);
+  }
+  state.deleted=state.deleted.filter(day=>!deleted.includes(day)||state.deletionVersions?.[day]!==versions[day]);
+ });
+ status('Změny byly odeslány.');
 }
-function mergeCloudHistory(remote){
- const history=new Map(remote.map(e=>[e.date,{...e,dirty:false}]));
- for(const e of entries)if(e.dirty||e.localOnly||(!state.consent&&!history.has(e.date)))history.set(e.date,e);
- for(const day of state.deleted)history.delete(day);
- return [...history.values()];
-}
-async function restoreCloud(){
- if(syncing||busy)return 'Počkej na dokončení odesílání.';
- if(!state.ownerId&&!cloud.hasSavedSession)return 'Pro načtení historie se přihlas svou přezdívkou a heslem.';
+
+async function sync(){
+ if(syncing||busy)return;
  syncing=true;
- try{await cloud.identify(state.ownerId);state.ownerId=cloud.userId;entries=mergeCloudHistory(await cloud.load());saveEntries();status('Odeslaná historie byla načtena.');refreshStatus();}
- catch(e){status('Historii se nepodařilo načíst: '+e.message);}
- finally{syncing=false;if(entries.some(e=>e.dirty)||state.deleted.length)sync();}
- return $('syncStatus').textContent;
+ clearTimeout(retryTimer);retryTimer=null;
+ try{
+  await lock('cloud',uploadPending);
+ }catch(error){
+  status('Uloženo v zařízení. Odeslání se nezdařilo: '+error.message);
+  retryTimer=setTimeout(sync,30000);
+ }finally{
+  syncing=false;refreshStatus();
+  if(hasPending()&&!retryTimer)queueMicrotask(sync);
+ }
+}
+
+async function restoreCloud(){
+ if(busy)return;
+ try{
+  await lock('cloud',async()=>{
+   await cloud.identify(state.ownerId);
+   const remote=await cloud.load();
+   await changeState(()=>{
+    const history=new Map(remote.map(e=>[e.date,e]));
+    for(const entry of entries){
+     if(entry.keepIfMissing&&!history.has(entry.date))entry.localParts=C.presentParts(entry);
+     if(entry.dirty||entry.localParts?.length)history.set(entry.date,overlayLocal(history.get(entry.date),entry,C.pendingParts(entry)));
+    }
+    for(const day of [...state.deleted,...(state.hiddenDates||[])])history.delete(day);
+    entries=[...history.values()];state.ownerId=cloud.userId;
+   });
+   status('Odeslaná historie byla načtena.');
+  });
+ }catch(error){status('Historii se nepodařilo načíst: '+error.message);}
+ refreshStatus();
+ if(hasPending())sync();
 }
 function available(){if(busy){showToast('Počkej na dokončení odesílání.');return false;}return true;}
 function showView(name){document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(name==='dashboard')renderDashboard();if(name==='history')renderHistory();window.scrollTo(0,0);}
@@ -47,7 +156,17 @@ let activePeriod=null;
 const DRAFT_KEY='mindtrack.drafts.v4.'+window.mindtrackAccount.userId;
 try{if(!localStorage.getItem(DRAFT_KEY)&&sessionStorage.getItem(DRAFT_KEY))localStorage.setItem(DRAFT_KEY,sessionStorage.getItem(DRAFT_KEY));}catch{}
 function draftKey(){return $('date').value+':'+activePeriod;}
-function readDrafts(){try{return JSON.parse(localStorage.getItem(DRAFT_KEY))||{};}catch{return {};}}
+function readDraft(key){
+ try{
+  const saved=localStorage.getItem(DRAFT_KEY+'.'+key);
+  if(saved!==null)return JSON.parse(saved);
+  return JSON.parse(localStorage.getItem(DRAFT_KEY)||'{}')[key];
+ }catch{return null;}
+}
+function writeDraft(key,values){
+ // Each day and period has its own slot so typing in another tab cannot erase it.
+ localStorage.setItem(DRAFT_KEY+'.'+key,JSON.stringify(values));
+}
 function home(day=C.today()){
  if(!available())return;
  activePeriod=null;showView('entry');$('entryForm').hidden=true;
@@ -60,7 +179,7 @@ function updateChoices(){
    const key=period==='morning'?C.shiftDay(day,-1):day;
    const record=entries.find(e=>e.date===key);
    const done=period==='morning'?C.hasMorning(record):C.hasEvening(record);
-   $(period+'Status').textContent=(done?'✓ Vyplněno · upravit':'Nevyplněno · otevřít')+' · '+(done?entrySyncLabel(record)+' · ':'')+(period==='morning'?'noc '+formatDate(key)+' → '+formatDate(day):formatDate(day));
+   $(period+'Status').textContent=(done?'✓ Vyplněno · upravit':'Nevyplněno · otevřít')+' · '+(done?entrySyncLabel(record,period)+' · ':'')+(period==='morning'?'noc '+formatDate(key)+' → '+formatDate(day):formatDate(day));
    $(period+'Choice').setAttribute('aria-expanded',String(activePeriod===period));
  }
 }
@@ -80,14 +199,40 @@ function openForm(period){
  for(const name of ['sleepQuality','mood']){const el=document.querySelector(`input[name="${name}"][value="${entry?.[name]}"]`);if(el)el.checked=true;}
  if(typeof entry?.beforeBed==='boolean')document.querySelector(`input[name="beforeBed"][value="${entry.beforeBed?'yes':'no'}"]`).checked=true;
  $('oldEvening').hidden=entry?.schemaVersion!==2;
- const draft=readDrafts()[draftKey()];
+ const draft=readDraft(draftKey());
  if(draft)for(const [name,value]of Object.entries(draft)){for(const el of document.getElementsByName(name)){if(el.type==='radio')el.checked=el.value===value;else el.value=value;}}
  updatePeriodLabels();updateChoices();refreshWheels();
 }
 function renderDashboard(){const list=recentDays();for(const [id,key,formatter] of [['avgSocial','socialMinutes',minutesLabel],['avgSleep','sleepHours',hoursLabel],['avgMood','mood',v=>v.toFixed(1)+' / 5']]){const v=average(list,key);$(id).textContent=v===null?'—':formatter(v);}$('entryCount').textContent=list.filter(e=>C.hasMorning(e)&&C.hasEvening(e)).length;for(const [id,key] of [['socialCount','socialMinutes'],['sleepCount','sleepHours'],['moodCount','mood']])$(id).textContent=list.filter(e=>e[key]!=null).length+' odpovědí';$('trendChart').innerHTML=makeChart(list);renderInsights(list);$('recentEntries').innerHTML=entries.slice(0,4).map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
 function entryRow(e){return `<div class="entry-row"><div>${esc(formatDate(e.date))}<small class="entry-sub">Den a následující noc · ${entrySyncLabel(e)}</small></div><div>${e.socialMinutes==null?'—':minutesLabel(e.socialMinutes)}<small> na sítích</small></div><div>${e.sleepHours==null?'—':hoursLabel(e.sleepHours)}<small> spánek${e.sleepQuality==null?'':` (${e.sleepQuality}/5)`}</small></div><div>Nálada ${e.mood==null?'—':e.mood+'/5'}</div><div class="row-actions"><button class="text-button" data-edit="${esc(e.date)}" data-period="evening">Večer</button><button class="text-button" data-edit="${esc(e.date)}" data-period="morning" ${e.date>=C.today()?'disabled title="Zapiš až následující ráno"':''}>Noc / ráno</button><button class="icon-button" data-delete="${esc(e.date)}" aria-label="Smazat">×</button></div></div>`;}
 function renderHistory(){renderCalendar();$('historyCount').textContent=entries.length+' záznamů';$('historyEntries').innerHTML=entries.map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
-function wireRows(){document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{home(b.dataset.period==='morning'?C.shiftDay(b.dataset.edit,1):b.dataset.edit);openForm(b.dataset.period);});document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>{if(!available()||!confirm('Smazat tento den? Po obnovení sdílení se smaže také z databáze.'))return;queueDelete(b.dataset.delete);entries=entries.filter(e=>e.date!==b.dataset.delete);saveEntries();renderDashboard();renderHistory();sync();});}
+function wireRows(){
+ document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{
+  home(b.dataset.period==='morning'?C.shiftDay(b.dataset.edit,1):b.dataset.edit);
+  openForm(b.dataset.period);
+ });
+ document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>deleteDays(b.dataset.delete));
+}
+async function deleteDays(day){
+ if(!available()||!confirm(day?'Smazat tento den v zařízení i v databázi projektu?':'Smazat všechny zobrazené dny v zařízení i v databázi projektu?'))return;
+ const days=day?[day]:entries.map(e=>e.date);
+ try{
+  await changeState(()=>{
+   for(const date of days)queueDelete(date);
+   entries=entries.filter(e=>!days.includes(e.date));
+  });
+  refreshStatus();sync();
+ }catch(error){showToast(error.message);}
+}
+function putParts(record,parts){
+ const old=entries.find(e=>e.date===record.date);
+ const changedParts=[...new Set([...(old?C.pendingParts(old):[]),...parts])];
+ const localParts=(old?.keepIfMissing?C.presentParts(old):(old?.localParts||[])).filter(part=>!parts.includes(part));
+ entries=entries.filter(e=>e.date!==record.date);
+ entries.push({...C.copyParts(old||{},record,parts),dirty:true,changedParts,localParts});
+ state.deleted=state.deleted.filter(day=>day!==record.date);
+ state.hiddenDates=state.hiddenDates?.filter(day=>day!==record.date);
+}
 function downloadBlob(content,name,type){const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function formatDate(iso, options={day:"numeric",month:"short"}) {
   return new Date(`${iso}T12:00:00`).toLocaleDateString("cs-CZ", options);
@@ -155,12 +300,12 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.0.2';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.1.0';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>b.dataset.view==='entry'?home():showView(b.dataset.view));
 $('topAdd').onclick=()=>home();$('historyAdd').onclick=()=>home();$('viewHistory').onclick=()=>showView('history');$('cancelEntry').onclick=()=>home($('date').value);
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}home($('date').value);};
 $('morningChoice').onclick=()=>openForm('morning');$('eveningChoice').onclick=()=>openForm('evening');
-$('entryForm').onsubmit=e=>{
+$('entryForm').onsubmit=async e=>{
  e.preventDefault();if(!available()||!activePeriod)return;
  const f=new FormData(e.target),morning=activePeriod==='morning',prefix=morning?'sleep':'social';
  if([prefix+'H',prefix+'M'].some(k=>!f.has(k)||f.get(k)==='')){$('formMessage').textContent='Vyber hodiny i minuty (můžeš zvolit i 0).';return;}
@@ -170,23 +315,54 @@ $('entryForm').onsubmit=e=>{
  if(morning){record.schemaVersion=4;delete record.bedMinutes;record.sleepHours=(Number(f.get('sleepH'))*60+Number(f.get('sleepM')))/60;record.sleepQuality=Number(f.get('sleepQuality'));record.beforeBed=f.get('beforeBed')==='yes'?true:f.get('beforeBed')==='no'?false:null;}
  else{record.socialMinutes=Number(f.get('socialH'))*60+Number(f.get('socialM'));record.mood=Number(f.get('mood'));if(old?.schemaVersion!==2)record.schemaVersion=4;}
  const error=C.validate(record);if(error){$('formMessage').textContent=error;return;}
- entries=entries.filter(x=>x.date!==day);record[activePeriod+'RecordedAt']=new Date().toISOString();entries.push({...C.clean(record),dirty:true,changedParts:[...new Set([...(old?.changedParts|| (old?.dirty?['morning','evening']:[])),activePeriod])]});state.deleted=state.deleted.filter(d=>d!==day);try{saveEntries();}catch{$('formMessage').textContent='Zápis se nepodařilo uložit do zařízení. Zkontroluj volné místo a nastavení prohlížeče.';return;}
- const drafts=readDrafts();delete drafts[draftKey()];localStorage.setItem(DRAFT_KEY,JSON.stringify(drafts));
- home($('date').value);showToast(morning?'Ranní zápis uložen.':'Večerní zápis uložen.');sync();
+ const part=activePeriod, draft=draftKey(), selectedDay=$('date').value;
+ const savedDraft=JSON.stringify(readDraft(draft));
+ record[part+'RecordedAt']=new Date().toISOString();
+ try{await changeState(()=>putParts(record,[part]));}
+ catch(error){$('formMessage').textContent='Zápis se nepodařilo uložit do zařízení. '+error.message;return;}
+ if(JSON.stringify(readDraft(draft))===savedDraft)writeDraft(draft,null);
+ if(activePeriod===part&&$('date').value===selectedDay)home(selectedDay);
+ refreshStatus();showToast(morning?'Ranní zápis uložen.':'Večerní zápis uložen.');sync();
 };
 $('exportCsv').onclick=()=>downloadBlob(C.csv(entries),'mindtrack-v4.csv','text/csv;charset=utf-8');
 const backup=document.createElement('button');backup.className='button button-secondary';backup.textContent='Export JSON';backup.onclick=()=>downloadBlob(JSON.stringify({version:4,entries:entries.map(C.clean)},null,2),'mindtrack-v4.json','application/json');$('exportCsv').parentElement.appendChild(backup);
-$('importJson').onchange=async e=>{try{if(!available())return;const file=e.target.files[0];if(!file)return;const imported=C.parseBackup(await file.text());if(!confirm('Importovat '+imported.length+' záznamů? Shodné dny budou nahrazeny a při sdílení odeslány.'))return;const map=new Map(entries.map(x=>[x.date,x]));imported.forEach(x=>map.set(x.date,{...x,dirty:true}));entries=[...map.values()];state.deleted=state.deleted.filter(d=>!map.has(d));saveEntries();renderDashboard();renderHistory();sync();}catch(err){showToast(err.message);}finally{e.target.value='';}};
-$('clearAll').onclick=()=>{if(!available()||!confirm('Smazat všechny záznamy? Při obnovení sdílení budou smazány také z databáze.'))return;entries.forEach(e=>queueDelete(e.date));entries=[];saveEntries();renderDashboard();renderHistory();sync();};
-$('privacySettings').onclick=()=>{$('cloudError').textContent='';$('participantCode').textContent=state.ownerId?'Tvůj kód: '+state.ownerId:'';$('withdrawSharing').hidden=!state.ownerId;$('consentDialog').showModal();};
+$('importJson').onchange=async e=>{
+ try{
+  if(!available())return;
+  const file=e.target.files[0];if(!file)return;
+  const imported=C.parseBackup(await file.text());
+  if(!confirm('Importovat '+imported.length+' záznamů? Vyplněné části se uloží a odešlou autorovi projektu.'))return;
+  await changeState(()=>{for(const entry of imported)putParts(entry,C.presentParts(entry));});
+  refreshStatus();sync();
+ }catch(error){showToast(error.message);}finally{e.target.value='';}
+};
+$('clearAll').onclick=()=>deleteDays();
+$('privacySettings').onclick=()=>{
+ $('participantCode').textContent=state.ownerId?'Tvůj kód: '+state.ownerId:'';
+ $('consentDialog').showModal();
+};
 $('closePrivacy').onclick=()=>{if(available())$('consentDialog').close();};
-$('declineSharing').onclick=()=>{if(!available())return;state.consent=false;saveEntries();status('Sdílení je pozastavené. Dříve odeslané údaje zůstávají v databázi.');$('consentDialog').close();};
-$('acceptSharing').onclick=async()=>{if(syncing){showToast('Počkej na dokončení odesílání.');return;}if(!available())return;busy=true;try{const id=await cloud.identify(state.ownerId);state.ownerId=id;saveEntries();await cloud.enroll();state.consent=true;entries.forEach(e=>e.dirty=true);saveEntries();$('consentDialog').close();}catch(e){$('cloudError').textContent=e.message;}finally{busy=false;}sync();};
-$('withdrawSharing').onclick=async()=>{if(syncing){showToast('Počkej na dokončení odesílání.');return;}if(!available()||!confirm('Smazat všechny odeslané záznamy a ukončit účast? Místní kopie zůstane.'))return;state.consent=false;saveEntries();busy=true;try{await cloud.identify(state.ownerId);await cloud.client.functions.invoke('mindtrack-push',{body:{action:'disable'}}).then(r=>{if(r.error)throw r.error;});await cloud.withdraw();state.deleted=[];entries.forEach(e=>{e.dirty=false;e.localOnly=true;});saveEntries();status('Odeslané záznamy byly smazány. Sdílení je vypnuté.');$('consentDialog').close();}catch(e){$('cloudError').textContent='Sdílení je pozastavené, ale smazání se nepodařilo. Zkus ho znovu online. '+e.message;}finally{busy=false;}};
-$('syncNow').onclick=async()=>{if(!state.consent)return $('privacySettings').click();if(entries.some(e=>e.dirty)||state.deleted.length)return sync();status(await restoreCloud());};window.addEventListener('online',sync);
+$('withdrawSharing').onclick=async()=>{
+ if(!available()||!confirm('Smazat všechny odeslané záznamy a vypnout připomínky? Místní kopie zůstane. Další uložené zápisy se znovu odešlou.'))return;
+ busy=true;$('cloudError').textContent='';
+ try{
+  await lock('cloud',()=>changeState(async()=>{
+   await cloud.identify(state.ownerId);
+   const disabled=await cloud.client.functions.invoke('mindtrack-push',{body:{action:'disable'}});
+   if(disabled.error)throw disabled.error;
+   await cloud.withdraw();
+   state.deleted=[];
+   for(const entry of entries){entry.dirty=false;entry.changedParts=[];entry.localParts=C.presentParts(entry);}
+  }));
+  status('Odeslané záznamy byly smazány.');showToast('Odeslané záznamy byly smazány.');refreshStatus();
+ }catch(error){$('cloudError').textContent='Smazání se nepodařilo dokončit. '+error.message;}
+ finally{busy=false;}
+};
+$('syncNow').onclick=()=>hasPending()?sync():restoreCloud();
+window.addEventListener('online',sync);
 const legacy=localStorage.getItem('mindtrack.entries.v1.'+window.mindtrackAccount.userId);if(legacy){$('legacyExport').hidden=$('legacyNote').hidden=false;$('legacyExport').onclick=()=>downloadBlob(legacy,'mindtrack-puvodni-v1.json','application/json');}
 
-$('entryForm').addEventListener('input',()=>{if(!activePeriod)return;const drafts=readDrafts();drafts[draftKey()]=Object.fromEntries(new FormData($('entryForm')));localStorage.setItem(DRAFT_KEY,JSON.stringify(drafts));});
+$('entryForm').addEventListener('input',()=>{if(!activePeriod)return;writeDraft(draftKey(),Object.fromEntries(new FormData($('entryForm'))));});
 function updatePeriodLabels(){
  const day=$('date').value,opts={weekday:'long',day:'numeric',month:'numeric'};
  $('dayHeading').textContent='Jaký byl tvůj den?';$('dayDates').textContent=formatDate(day,opts)+' · vyplň večer';
@@ -198,14 +374,14 @@ function initWheels(){document.querySelectorAll('.time-wheel').forEach(w=>{const
  w.refresh=()=>select(Math.max(0,values.indexOf(input.value)),false);w.move=step=>select(values.indexOf(input.value)+step);w.addEventListener('scroll',()=>{if(!input.disabled&&w.closest('.view').classList.contains('active')&&!$('entryForm').hidden)select(Math.round(w.scrollTop/40),true,false);});w.addEventListener('click',e=>{const o=e.target.closest('.time-option');if(o)select(Number(o.dataset.index));});w.addEventListener('keydown',e=>{const steps={ArrowUp:-1,ArrowDown:1,PageUp:-5,PageDown:5};if(e.key in steps){e.preventDefault();w.move(steps[e.key]);}else if(e.key==='Home'||e.key==='End'){e.preventDefault();select(e.key==='Home'?1:values.length-1);}});
  });document.querySelectorAll('[data-wheel]').forEach(b=>b.onclick=()=>$(b.dataset.wheel+'Wheel').move(Number(b.dataset.step)));}
 function refreshWheels(){document.querySelectorAll('.time-wheel').forEach(w=>w.refresh());}
-initWheels();updateSharingNotice();$('formPrivacy').onclick=()=>$('privacySettings').click();
-if(!state.consent)status('Odesílání je vypnuté. Záznamy zůstávají pouze v tomto prohlížeči.');
+initWheels();$('formPrivacy').onclick=()=>$('privacySettings').click();
+$('homeLink').onclick=event=>{event.preventDefault();home();};
 renderDashboard();home();
-const reminderController=new MindTrackReminders(cloud,()=>state.ownerId,id=>{state.ownerId=id;saveEntries();});
+const reminderController=new MindTrackReminders(cloud,()=>state.ownerId,id=>{state.ownerId=id;});
 function openNotification(period,day){if(!['morning','evening'].includes(period))return;if(!C.validDate(day)||day>C.today()||day<'2020-01-02')day=C.today();home(day);openForm(period);}
 const deepLink=new URLSearchParams(location.search);openNotification(deepLink.get('checkin'),deepLink.get('day'));
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='mindtrack-open')openNotification(e.data.period,e.data.day);});
-if(state.consent){if(entries.some(e=>e.dirty)||state.deleted.length)sync();else if(state.ownerId||cloud.hasSavedSession)restoreCloud();}
+if(hasPending())sync();else if(state.ownerId||cloud.hasSavedSession)restoreCloud();
 initExtras();
 if('serviceWorker'in navigator)(async()=>{
  try{const reg=await navigator.serviceWorker.register('./sw.js');const offer=()=>{$('updateNotice').hidden=false;$('applyUpdate').onclick=()=>{if(reg.waiting){reg.waiting.postMessage({type:'activate-update'});}else location.reload();};};if(reg.waiting)offer();reg.addEventListener('updatefound',()=>{const w=reg.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offer();});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!$('updateNotice').hidden)location.reload();});await reg.update();}catch{}

@@ -32,6 +32,24 @@
     return '';
   }
   function clean(e) { return {...Object.fromEntries(['morningRecordedAt','eveningRecordedAt','morningReceivedAt','eveningReceivedAt'].filter(k=>e[k]!=null).map(k=>[k,e[k]])),schemaVersion:e.schemaVersion, date:e.date, socialMinutes:e.socialMinutes??null, ...(e.schemaVersion===2?{bedMinutes:e.bedMinutes}:{beforeBed:e.beforeBed??null}), sleepHours:e.sleepHours??null, sleepQuality:e.sleepQuality??null, mood:e.mood??null}; }
+  const partFields = {
+    morning: ['sleepHours','sleepQuality','beforeBed','bedMinutes','morningRecordedAt','morningReceivedAt'],
+    evening: ['socialMinutes','mood','eveningRecordedAt','eveningReceivedAt']
+  };
+  function presentParts(entry) {
+    return Object.keys(partFields).filter(part => part==='morning' ? hasMorning(entry) : hasEvening(entry));
+  }
+  function pendingParts(entry) {
+    return entry.dirty ? (entry.changedParts || presentParts(entry)) : [];
+  }
+  function copyParts(base, source, parts) {
+    const result = {...base, date:source.date};
+    for (const part of parts) {
+      for (const key of partFields[part]) result[key]=source[key];
+    }
+    result.schemaVersion=result.bedMinutes!=null ? 2 : 4;
+    return clean(result);
+  }
   function row(e,userId) { return {user_id:userId,day:e.date,morning_recorded_at:e.morningRecordedAt??null,evening_recorded_at:e.eveningRecordedAt??null,social_minutes:e.socialMinutes,bed_minutes:e.schemaVersion===2?e.bedMinutes:null,before_bed:e.schemaVersion>=3?e.beforeBed:null,sleep_hours:e.sleepHours,sleep_quality:e.sleepQuality,mood:e.mood??null}; }
   function fromRow(r) { return clean({schemaVersion:r.bed_minutes!=null?2:4,date:r.day,morningRecordedAt:r.morning_recorded_at,eveningRecordedAt:r.evening_recorded_at,morningReceivedAt:r.morning_received_at,eveningReceivedAt:r.evening_received_at,socialMinutes:r.social_minutes,bedMinutes:r.bed_minutes,beforeBed:r.before_bed,sleepHours:r.sleep_hours==null?null:Number(r.sleep_hours),sleepQuality:r.sleep_quality,mood:r.mood}); }
   function csv(entries) {
@@ -45,6 +63,6 @@
     if(new Set(data.entries.map(e=>e.date)).size!==data.entries.length) throw Error('Záloha obsahuje opakované datum.');
     return data.entries.map(clean);
   }
-  const api={today,shiftDay,hasMorning,hasEvening,dateISO,yesterday,validDate,validate,clean,row,fromRow,csv,parseBackup};
+  const api={today,shiftDay,hasMorning,hasEvening,dateISO,yesterday,validDate,validate,clean,presentParts,pendingParts,copyParts,row,fromRow,csv,parseBackup};
   if (typeof module !== 'undefined' && module.exports) module.exports=api; else root.MindTrackCore=api;
 })(globalThis);

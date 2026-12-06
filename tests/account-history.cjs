@@ -24,7 +24,7 @@ function boot({ saved, hasSession = false, draft, failNextLoad = false } = {}) {
   if (saved) w.localStorage.setItem(stateKey, JSON.stringify(saved));
   if (hasSession) w.localStorage.setItem(authKey, JSON.stringify(session));
   if (draft) w.localStorage.setItem(draftKey, draft);
-  w.scrollTo = () => {};
+  w.navigator.locks=require('./test-locks.js')();w.scrollTo = () => {};
   w.confirm = () => true;
   w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   w.HTMLDialogElement.prototype.close = function () {
@@ -80,14 +80,18 @@ function boot({ saved, hasSession = false, draft, failNextLoad = false } = {}) {
     draft: localDraft,
     failNextLoad: true
   });
-  await existing.w.restoreCloud();
+  await new Promise(resolve => setImmediate(resolve));
   assert.match(existing.get('syncStatus').textContent, /Offline/);
   assert.deepEqual(existing.state().entries, [localEdit]);
   assert.equal(existing.w.localStorage.getItem(draftKey), localDraft);
   await existing.w.restoreCloud();
-  assert.deepEqual(existing.state().entries, [localEdit]);
-  assert.deepEqual(existing.state().deleted, ['2026-03-02']);
-  assert.equal(existing.state().consent, false);
+  const migrated=existing.state();
+  assert.equal(migrated.entries.length,1);
+  assert.equal(migrated.entries[0].socialMinutes,45);
+  assert.deepEqual(migrated.entries[0].localParts,['evening']);
+  assert.equal(migrated.entries[0].dirty,false);
+  assert.deepEqual(migrated.deleted,[]);
+  assert.deepEqual(migrated.hiddenDates,['2026-03-02']);
   assert.equal(existing.w.localStorage.getItem(draftKey), localDraft);
   existing.w.close();
 

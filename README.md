@@ -6,6 +6,8 @@ Pro otevření zápisů je potřeba účet s přezdívkou a heslem. Pro přihlá
 
 Přezdívka se v prohlížeči převede na interní přihlašovací identifikátor. Adresa používá vyhrazenou doménu `login.mindtrack.invalid` a neslouží pro poštu. Heslo ověřuje Supabase Auth. Přehled autora zobrazuje odeslané odpovědi a kód účastníka. Aplikace nepoptává skutečné jméno ani kontaktní e-mail.
 
+Při uložení se vyplněná ranní nebo večerní část odešle autorovi pod kódem účastníka. Offline úpravy čekají na připojení. Odpovědi uložené v předchozí verzi při vypnutém sdílení se samy neodešlou. Účastník může svoje záznamy smazat v Historii.
+
 ## Historie projektu (v3.1 a další verze)
 
 Denní zápis sociálních sítí, následujícího spánku a nálady. Stres, soustředění a volné poznámky se nesbírají. Datum označuje den používání sítí a nálady; spánek patří k noci, která po tomto dni následovala. Vyplňuje se ráno.
