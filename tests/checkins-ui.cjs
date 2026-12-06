@@ -1,13 +1,14 @@
 // Run with jsdom 26.1.0 installed in NODE_PATH (test-only dependency).
 const {JSDOM}=require('jsdom'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),read=n=>fs.readFileSync(path.join(root,n),'utf8');
-const key='mindtrack.state.v2';
+const key='mindtrack.state.v2.test';
 function boot(saved){
  const dom=new JSDOM(read('index.html'),{url:'https://example.test/',runScripts:'outside-only'}),w=dom.window;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};w.scrollTo=()=>{};w.confirm=()=>true;w.MINDTRACK_CONFIG={};
  const uploads=[];
  w.MindTrackCloud=class{async identify(){this.userId='test';return 'test'}async enroll(){}async upload(entries){uploads.push(JSON.parse(JSON.stringify(entries)));}};
  if(saved)w.localStorage.setItem(key,JSON.stringify(saved));
+ w.mindtrackAccount={userId:'test',ownerId:null,cloud:new w.MindTrackCloud()};
  w.eval(read('core.js'));w.eval(read('reminders.js'));w.eval(read('extras.js')+'\n'+read('app.js'));
  return {w,d:w.document,uploads,dom,state:()=>JSON.parse(w.localStorage.getItem(key))};
 }

@@ -1,36 +1,43 @@
 /* Supabase adapter. Only a public key belongs in config.js. RLS owns authorization. */
 (function(root) {
+  const AUTH_STORAGE_KEY='mindtrack.auth.v2';
   class MindTrackCloud {
     constructor(config, factory) { this.config=config; this.factory=factory; this.client=null; this.userId=null; }
+    get hasSavedSession() { return Boolean(root.localStorage.getItem(AUTH_STORAGE_KEY)); }
     async clientReady() {
       if (!this.config.enabled) throw Error('Sdílení čeká na dokončení nastavení Supabase. Záznamy zatím zůstávají v tomto prohlížeči.');
       if (!this.client) {
         if (!this.factory) {
-          if(!root.supabase) await new Promise((resolve,reject)=>{
-            const script=document.createElement('script');
-            script.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.js';
-            const timer=setTimeout(()=>{script.remove();reject(Error('Připojení se nepodařilo načíst. Zkus to znovu online.'));},12000);
-            script.onload=()=>{clearTimeout(timer);resolve();}; script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('Připojení se nepodařilo načíst.'));};document.head.appendChild(script);
-          });
           this.factory=root.supabase.createClient;
         }
-        this.client=this.factory(this.config.url,this.config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'mindtrack.auth.v2'}});
+        this.client=this.factory(this.config.url,this.config.publishableKey,{
+          auth:{persistSession:true,autoRefreshToken:true,storageKey:AUTH_STORAGE_KEY},
+          global:{fetch:(input, options)=>{
+            // A queued request from an old tab must never use a newly signed-in account.
+            const expected=root.mindtrackAccount?.userId;
+            const path=new URL(typeof input==='string'?input:input.url||input).pathname;
+            if(expected && (path.startsWith('/rest/v1/')||path.startsWith('/functions/v1/'))){
+              const token=new Headers(options?.headers).get('authorization')?.split(' ')[1];
+              const payload=token?.split('.')[1];
+              const subject=payload&&JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/'))).sub;
+              if(subject!==expected)throw Error('Přihlášení se změnilo. Obnov stránku.');
+            }
+            return root.fetch(input,options);
+          }}
+        });
       }
       return this.client;
     }
-    async identify(expectedId, allowCreate=false) {
+    async identify(expectedId) {
       if(this.identifying)await this.identifying;
-      this.identifying=this.identifyOnce(expectedId,allowCreate);
+      this.identifying=this.identifyOnce(expectedId);
       try{return await this.identifying;}finally{this.identifying=null;}
     }
-    async identifyOnce(expectedId, allowCreate=false) {
+    async identifyOnce(expectedId) {
       const client=await this.clientReady();
       let {data,error}=await client.auth.getSession(); if(error) throw error;
-      let session=data.session;
-      if(!session) {
-        if(expectedId || !allowCreate) throw Error('Původní přihlášení chybí. Exportuj své záznamy a kontaktuj autora projektu; nový účastník se automaticky nevytvoří.');
-        const result=await client.auth.signInAnonymously(); if(result.error) throw result.error; session=result.data.session;
-      }
+      const session=data.session;
+      if(!session?.user || session.user.is_anonymous!==false) throw Error('Pro otevření zápisů se přihlas.');
       const resolved=await client.rpc('mindtrack_owner');if(resolved.error)throw resolved.error;const owner=resolved.data||session?.user?.id;
       if(!session?.user?.id || (expectedId && owner!==expectedId)) throw Error('Přihlášení neodpovídá účastníkovi v tomto prohlížeči.');
       this.userId=owner;return this.userId;

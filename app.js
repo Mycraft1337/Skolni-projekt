@@ -1,10 +1,10 @@
-const C=MindTrackCore, $=id=>document.getElementById(id), KEY='mindtrack.state.v2';
-let state={entries:[],deleted:[],consent:true,ownerId:null},toastTimer,busy=false,syncing=false,syncAgain=false,retryTimer;
+const C=MindTrackCore, $=id=>document.getElementById(id), KEY='mindtrack.state.v2.'+window.mindtrackAccount.userId;
+let state={entries:[],deleted:[],consent:true,ownerId:window.mindtrackAccount.ownerId},toastTimer,busy=false,syncing=false,syncAgain=false,retryTimer;
 let rangeDays=7;
 try {const saved=JSON.parse(localStorage.getItem(KEY));if(saved && Array.isArray(saved.entries))state=saved;}catch{}
 let entries=state.entries;
-const cloud=new MindTrackCloud(window.MINDTRACK_CONFIG);
-function updateSharingNotice(){ $('sharingNotice').textContent=state.consent?'Uložením se odpovědi automaticky odešlou autorovi školního projektu pod náhodným kódem, bez jména a e-mailu.':'Odesílání je vypnuté. Odpovědi se uloží pouze do tohoto prohlížeče.';}
+const cloud=window.mindtrackAccount.cloud;
+function updateSharingNotice(){ $('sharingNotice').textContent=state.consent?'Uložením se odpovědi automaticky odešlou autorovi školního projektu pod náhodným kódem, bez jména a e-mailu.':'Odesílání je vypnuté. Odpovědi se uloží pouze do tohoto prohlížeče.';$('recoverySetup').hidden=!state.consent||!state.ownerId||Boolean(state.recoverySaved);}
 function saveEntries(){updateSharingNotice();entries.sort((a,b)=>b.date.localeCompare(a.date));state.entries=entries;localStorage.setItem(KEY,JSON.stringify(state));}
 function status(message){$('syncStatus').textContent=message;}
 function entrySyncLabel(e){if(e.localOnly)return 'Uloženo v zařízení';return e.dirty?(state.consent?'Čeká na odeslání':'Uloženo v zařízení'):'Odesláno';}
@@ -17,7 +17,7 @@ async function sync(){
  const batch=entries.filter(e=>e.dirty).map(e=>JSON.parse(JSON.stringify(e)));
  const deleted=[...state.deleted],versions={...state.deletionVersions};
  try{
-  await cloud.identify(state.ownerId,true);state.ownerId=cloud.userId;saveEntries();await cloud.enroll();
+  await cloud.identify(state.ownerId);state.ownerId=cloud.userId;saveEntries();await cloud.enroll();
   if(!state.consent)return;
   const saved=await cloud.upload(batch,deleted)||[];
   for(const sent of batch){const current=entries.find(e=>e.date===sent.date);if(current&&JSON.stringify(current)===JSON.stringify(sent)){const server=saved.find(e=>e.date===sent.date);Object.assign(current,server||{}, {dirty:false,localOnly:false});delete current.changedParts;}}
@@ -26,17 +26,25 @@ async function sync(){
  }catch(e){status('Uloženo v zařízení. Čeká na připojení: '+e.message);}
  finally{syncing=false;refreshStatus();if(state.consent){if(success&&(syncAgain||entries.some(e=>e.dirty)||state.deleted.length))queueMicrotask(sync);else if(!success)retryTimer=setTimeout(sync,30000);}}
 }
+function mergeCloudHistory(remote){
+ const history=new Map(remote.map(e=>[e.date,{...e,dirty:false}]));
+ for(const e of entries)if(e.dirty||e.localOnly||(!state.consent&&!history.has(e.date)))history.set(e.date,e);
+ for(const day of state.deleted)history.delete(day);
+ return [...history.values()];
+}
 async function restoreCloud(){
- if(!state.ownerId||syncing||busy)return;
+ if(syncing||busy)return 'Počkej na dokončení odesílání.';
+ if(!state.ownerId&&!cloud.hasSavedSession)return 'Pro načtení historie na tomto zařízení zadej obnovovací kód.';
  syncing=true;
- try{await cloud.identify(state.ownerId);const remote=await cloud.load();const map=new Map(remote.map(e=>[e.date,{...e,dirty:false}]));for(const e of entries)if(e.dirty||e.localOnly||(!state.consent&&!map.has(e.date)))map.set(e.date,e);for(const day of state.deleted)map.delete(day);entries=[...map.values()];saveEntries();status('Odeslaná historie byla načtena.');refreshStatus();}
+ try{await cloud.identify(state.ownerId);state.ownerId=cloud.userId;entries=mergeCloudHistory(await cloud.load());saveEntries();status('Odeslaná historie byla načtena.');refreshStatus();}
  catch(e){status('Historii se nepodařilo načíst: '+e.message);}
- finally{syncing=false;if(entries.some(e=>e.dirty))sync();}
+ finally{syncing=false;if(entries.some(e=>e.dirty)||state.deleted.length)sync();}
+ return $('syncStatus').textContent;
 }
 function available(){if(busy){showToast('Počkej na dokončení odesílání.');return false;}return true;}
 function showView(name){document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(name==='dashboard')renderDashboard();if(name==='history')renderHistory();window.scrollTo(0,0);}
 let activePeriod=null;
-const DRAFT_KEY='mindtrack.drafts.v4';
+const DRAFT_KEY='mindtrack.drafts.v4.'+window.mindtrackAccount.userId;
 try{if(!localStorage.getItem(DRAFT_KEY)&&sessionStorage.getItem(DRAFT_KEY))localStorage.setItem(DRAFT_KEY,sessionStorage.getItem(DRAFT_KEY));}catch{}
 function draftKey(){return $('date').value+':'+activePeriod;}
 function readDrafts(){try{return JSON.parse(localStorage.getItem(DRAFT_KEY))||{};}catch{return {};}}
@@ -147,7 +155,7 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v5.0.0 · build 20261107.1';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.0.0';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>b.dataset.view==='entry'?home():showView(b.dataset.view));
 $('topAdd').onclick=()=>home();$('historyAdd').onclick=()=>home();$('viewHistory').onclick=()=>showView('history');$('cancelEntry').onclick=()=>home($('date').value);
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}home($('date').value);};
@@ -173,10 +181,10 @@ $('clearAll').onclick=()=>{if(!available()||!confirm('Smazat všechny záznamy? 
 $('privacySettings').onclick=()=>{$('cloudError').textContent='';$('participantCode').textContent=state.ownerId?'Tvůj kód: '+state.ownerId:'';$('withdrawSharing').hidden=!state.ownerId;$('consentDialog').showModal();};
 $('closePrivacy').onclick=()=>{if(available())$('consentDialog').close();};
 $('declineSharing').onclick=()=>{if(!available())return;state.consent=false;saveEntries();status('Sdílení je pozastavené. Dříve odeslané údaje zůstávají v databázi.');$('consentDialog').close();};
-$('acceptSharing').onclick=async()=>{if(syncing){showToast('Počkej na dokončení odesílání.');return;}if(!available())return;busy=true;try{const id=await cloud.identify(state.ownerId,true);state.ownerId=id;saveEntries();await cloud.enroll();state.consent=true;entries.forEach(e=>e.dirty=true);saveEntries();$('consentDialog').close();}catch(e){$('cloudError').textContent=e.message;}finally{busy=false;}sync();};
+$('acceptSharing').onclick=async()=>{if(syncing){showToast('Počkej na dokončení odesílání.');return;}if(!available())return;busy=true;try{const id=await cloud.identify(state.ownerId);state.ownerId=id;saveEntries();await cloud.enroll();state.consent=true;entries.forEach(e=>e.dirty=true);saveEntries();$('consentDialog').close();}catch(e){$('cloudError').textContent=e.message;}finally{busy=false;}sync();};
 $('withdrawSharing').onclick=async()=>{if(syncing){showToast('Počkej na dokončení odesílání.');return;}if(!available()||!confirm('Smazat všechny odeslané záznamy a ukončit účast? Místní kopie zůstane.'))return;state.consent=false;saveEntries();busy=true;try{await cloud.identify(state.ownerId);await cloud.client.functions.invoke('mindtrack-push',{body:{action:'disable'}}).then(r=>{if(r.error)throw r.error;});await cloud.withdraw();state.deleted=[];entries.forEach(e=>{e.dirty=false;e.localOnly=true;});saveEntries();status('Odeslané záznamy byly smazány. Sdílení je vypnuté.');$('consentDialog').close();}catch(e){$('cloudError').textContent='Sdílení je pozastavené, ale smazání se nepodařilo. Zkus ho znovu online. '+e.message;}finally{busy=false;}};
-$('syncNow').onclick=()=>state.consent?sync():$('privacySettings').click();window.addEventListener('online',sync);
-const legacy=localStorage.getItem('mindtrack.entries.v1');if(legacy){$('legacyExport').hidden=$('legacyNote').hidden=false;$('legacyExport').onclick=()=>downloadBlob(legacy,'mindtrack-puvodni-v1.json','application/json');}
+$('syncNow').onclick=async()=>{if(!state.consent)return $('privacySettings').click();if(entries.some(e=>e.dirty)||state.deleted.length)return sync();status(await restoreCloud());};window.addEventListener('online',sync);
+const legacy=localStorage.getItem('mindtrack.entries.v1.'+window.mindtrackAccount.userId);if(legacy){$('legacyExport').hidden=$('legacyNote').hidden=false;$('legacyExport').onclick=()=>downloadBlob(legacy,'mindtrack-puvodni-v1.json','application/json');}
 
 $('entryForm').addEventListener('input',()=>{if(!activePeriod)return;const drafts=readDrafts();drafts[draftKey()]=Object.fromEntries(new FormData($('entryForm')));localStorage.setItem(DRAFT_KEY,JSON.stringify(drafts));});
 function updatePeriodLabels(){
@@ -197,8 +205,8 @@ const reminderController=new MindTrackReminders(cloud,()=>state.ownerId,id=>{sta
 function openNotification(period,day){if(!['morning','evening'].includes(period))return;if(!C.validDate(day)||day>C.today()||day<'2020-01-02')day=C.today();home(day);openForm(period);}
 const deepLink=new URLSearchParams(location.search);openNotification(deepLink.get('checkin'),deepLink.get('day'));
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='mindtrack-open')openNotification(e.data.period,e.data.day);});
-if(state.consent){if(entries.some(e=>e.dirty)||state.deleted.length)sync();else restoreCloud();}
+if(state.consent){if(entries.some(e=>e.dirty)||state.deleted.length)sync();else if(state.ownerId||cloud.hasSavedSession)restoreCloud();}
 initExtras();
-if('serviceWorker'in navigator)window.addEventListener('load',async()=>{
+if('serviceWorker'in navigator)(async()=>{
  try{const reg=await navigator.serviceWorker.register('./sw.js');const offer=()=>{$('updateNotice').hidden=false;$('applyUpdate').onclick=()=>{if(reg.waiting){reg.waiting.postMessage({type:'activate-update'});}else location.reload();};};if(reg.waiting)offer();reg.addEventListener('updatefound',()=>{const w=reg.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offer();});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!$('updateNotice').hidden)location.reload();});await reg.update();}catch{}
-});
+})();

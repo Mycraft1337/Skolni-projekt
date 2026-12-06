@@ -1,0 +1,125 @@
+(async function () {
+  const appSource = document.currentScript.dataset.app;
+  const get = id => document.getElementById(id);
+  const cloud = new MindTrackCloud(window.MINDTRACK_CONFIG);
+  let client, signingUp = false, activeUser = null, expiryTimer;
+  const status = message => { get('accountStatus').textContent = message; };
+
+  function setMode(register) {
+    signingUp = register;
+    get('loginTitle').textContent = register ? 'Vytvoření účtu' : 'Přihlášení';
+    get('submitAccount').textContent = register ? 'Vytvořit účet' : 'Přihlásit se';
+    get('switchAccountMode').textContent = register ? 'Mám účet – přihlásit se' : 'Vytvořit účet';
+    get('signupHint').hidden = !register;
+    get('loginPassword').minLength = register ? 10 : 1;
+    get('loginPassword').autocomplete = register ? 'new-password' : 'current-password';
+    status('');
+  }
+
+  function lock() {
+    get('participantApp').hidden = true;
+    document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+    get('accountGate').hidden = false;
+    location.reload();
+  }
+
+  function checkSession(session) {
+    if (!activeUser) return;
+    if (session?.user?.id !== activeUser || session.user.is_anonymous !== false ||
+        session.expires_at * 1000 <= Date.now()) return lock();
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(async () => {
+      const { data } = await client.auth.getSession();
+      checkSession(data.session);
+    }, session.expires_at * 1000 - Date.now() + 1);
+  }
+
+  function migrateLocalHistory(userId, ownerId) {
+    let old;
+    try { old = JSON.parse(localStorage.getItem('mindtrack.state.v2')); } catch { return; }
+    if (!old || old.ownerId !== ownerId || localStorage.getItem('mindtrack.state.v2.' + userId)) return;
+    for (const key of ['mindtrack.state.v2','mindtrack.drafts.v4']) {
+      const value = localStorage.getItem(key) ?? sessionStorage.getItem(key);
+      if (value !== null && localStorage.getItem(key + '.' + userId) === null)
+        localStorage.setItem(key + '.' + userId, value);
+    }
+    for (const key of ['mindtrack.state.v2','mindtrack.drafts.v4']) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  }
+
+  async function open(session) {
+    if (!session || session.user.is_anonymous !== false || session.expires_at * 1000 <= Date.now()) return;
+    const userId = session.user.id;
+    const ownerKey = 'mindtrack.owner.' + userId;
+    let ownerId;
+    if (!navigator.onLine) ownerId = localStorage.getItem(ownerKey);
+    if (!ownerId) {
+      ownerId = await cloud.identify();
+      localStorage.setItem(ownerKey, ownerId);
+    }
+    migrateLocalHistory(userId, ownerId);
+    const current = await client.auth.getSession();
+    if (current.data.session?.user.id !== userId) throw Error('Přihlášení se změnilo. Zkus to znovu.');
+    activeUser = userId;
+    checkSession(current.data.session);
+    window.mindtrackAccount = { userId, ownerId, cloud };
+    const script = document.createElement('script');
+    script.src = appSource;
+    await new Promise((resolve, reject) => {
+      script.onload = resolve;
+      script.onerror = () => reject(Error('Zápisy se nepodařilo načíst. Obnov stránku.'));
+      document.body.appendChild(script);
+    });
+    get('accountForm').reset();
+    get('accountGate').hidden = true;
+    get('participantApp').hidden = false;
+  }
+
+  async function alias(name) {
+    const bytes = new TextEncoder().encode('mindtrack-login-v1:' + name.trim().toLowerCase());
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') + '@login.mindtrack.invalid';
+  }
+
+  get('switchAccountMode').onclick = () => setMode(!signingUp);
+  get('logout').onclick = async () => {
+    const { error } = await client.auth.signOut({ scope: 'local' });
+    if (error) alert('Odhlášení se nezdařilo. Zkus to znovu.');
+  };
+
+  get('accountForm').onsubmit = async event => {
+    event.preventDefault();
+    get('submitAccount').disabled = get('switchAccountMode').disabled = true;
+    try {
+      client = await cloud.clientReady();
+      const email = await alias(get('loginName').value);
+      const password = get('loginPassword').value;
+      if (signingUp) {
+        const { data, error } = await client.auth.getSession();
+        if (error) throw error;
+        const action = data.session?.user.is_anonymous ? 'upgrade' : 'register';
+        await cloud.account(action, { email, password });
+      }
+      const result = await client.auth.signInWithPassword({ email, password });
+      if (result.error) throw Error('Přihlášení se nezdařilo. Zkontroluj přezdívku a heslo nebo zkus připojení znovu.');
+      await open(result.data.session);
+    } catch (error) { status(error.message); }
+    finally { get('submitAccount').disabled = get('switchAccountMode').disabled = false; }
+  };
+
+  get('submitAccount').disabled = true;
+  try {
+    client = await cloud.clientReady();
+    client.auth.onAuthStateChange((_event, session) => checkSession(session));
+    window.addEventListener('pageshow', event => { if (event.persisted) lock(); });
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    if (data.session?.user.is_anonymous) {
+      setMode(true);
+      status('Vytvoř si účet v tomto prohlížeči a zachováš si své dosavadní zápisy.');
+    } else await open(data.session);
+  } catch (error) { status(error.message); }
+  finally { get('submitAccount').disabled = false; }
+})();

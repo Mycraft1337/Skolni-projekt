@@ -1,4 +1,12 @@
-# MindTrack v3.1
+# MindTrack
+
+## Přihlášení účastníků (v6)
+
+Pro otevření zápisů je potřeba účet s přezdívkou a heslem. Pro přihlášení na jiném zařízení použij stejný účet. Pokud máš v původním prohlížeči staré anonymní přihlášení, vyber **Vytvořit účet** přímo tam. Registrace převede tento účet pod stejným ID. Obnovovací kód umožňuje obnovit odeslané zápisy i v novém účtu.
+
+Přezdívka se v prohlížeči převede na interní přihlašovací identifikátor. Adresa používá vyhrazenou doménu `login.mindtrack.invalid` a neslouží pro poštu. Heslo ověřuje Supabase Auth. Přehled autora zobrazuje odeslané odpovědi a kód účastníka. Aplikace nepoptává skutečné jméno ani kontaktní e-mail.
+
+## Historie projektu (v3.1 a další verze)
 
 Denní zápis sociálních sítí, následujícího spánku a nálady. Stres, soustředění a volné poznámky se nesbírají. Datum označuje den používání sítí a nálady; spánek patří k noci, která po tomto dni následovala. Vyplňuje se ráno.
 

@@ -5,10 +5,37 @@ const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers
 function check(r){if(r.error)throw Error('database');return r.data;}
 async function owner(id){return check(await db.from('mindtrack_device_links').select('owner_id').eq('device_id',id).maybeSingle())?.owner_id||id;}
 async function digest(code){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code)))].map(b=>b.toString(16).padStart(2,'0')).join('');}
+async function register(req, body) {
+ const {email,password}=body;
+ if(typeof email!=='string'||!/^[0-9a-f]{64}@login\.mindtrack\.invalid$/.test(email)||
+    typeof password!=='string'||password.length<10||new TextEncoder().encode(password).length>72)
+  return reply({error:'Zkontroluj přezdívku a délku hesla (10 až 72 bajtů).'},400);
+ let legacyId;
+ if(body.action==='upgrade'){
+  const jwt=req.headers.get('authorization')?.replace(/^Bearer\s+/i,'');
+  if(!jwt)return reply({error:'Původní přihlášení chybí.'},401);
+  const {data,error}=await db.auth.getUser(jwt);
+  if(error||data.user?.is_anonymous!==true)return reply({error:'Obnov stránku a přihlas se.'},401);
+  legacyId=data.user.id;
+ }
+ // A shared school network can register a class together. Rotate the hashed
+ // bucket every ten minutes. The project-wide bucket also bounds forged IPs.
+ const window=Math.floor(Date.now()/600000);
+ const source=req.headers.get('x-forwarded-for')?.split(',').pop()?.trim()||'unknown';
+ const bucket=await digest(window+':'+source);
+ if(!check(await db.rpc('mindtrack_allow_registration',{p_bucket:bucket}))||
+    !check(await db.rpc('mindtrack_allow_registration',{p_bucket:'global'})))
+  return reply({error:'Příliš mnoho registrací. Zkus to za deset minut.'},429);
+ const credentials={email,password,email_confirm:true};
+ const result=legacyId?await db.auth.admin.updateUserById(legacyId,credentials):await db.auth.admin.createUser(credentials);
+ if(result.error)return reply({error:'Účet se nepodařilo vytvořit. Zkus jinou přezdívku nebo se přihlas.'},400);
+ return reply({ok:true});
+}
 Deno.serve(async req=>{
  if(req.method==='OPTIONS')return reply({});if(req.method!=='POST')return reply({error:'Method'},405);
  try{
  const raw=await req.text();if(raw.length>4096)return reply({error:'Too large'},413);const b=JSON.parse(raw);
+ if(b.action==='register'||b.action==='upgrade')return await register(req,b);
  if(b.action==='research'){
   if(typeof b.key!=='string'||b.key.length!==72)return reply({error:'Neplatný klíč správce.'},401);
   const cfg=check(await db.from('mindtrack_push_config').select('research_token').eq('id',1).single());
@@ -18,7 +45,7 @@ Deno.serve(async req=>{
   return reply({rows:check(await db.from('mindtrack_entries').select('user_id,day,social_minutes,sleep_minutes,sleep_hours,sleep_quality,mood,before_bed,bed_minutes,morning_recorded_at,evening_recorded_at,morning_received_at,evening_received_at').order('user_id').order('day').range(offset,offset+499))});
  }
  const jwt=req.headers.get('authorization')?.replace(/^Bearer\s+/i,'');if(!jwt)return reply({error:'Přihlášení chybí.'},401);
- const {data,error}=await db.auth.getUser(jwt);if(error||!data.user)return reply({error:'Přihlášení není platné.'},401);
+ const {data,error}=await db.auth.getUser(jwt);if(error||data.user?.is_anonymous!==false)return reply({error:'Přihlášení není platné.'},401);
  const device=data.user.id,canonical=await owner(device);
  if(b.action==='create-code'){
   const code=[...crypto.getRandomValues(new Uint8Array(32))].map(v=>v.toString(16).padStart(2,'0')).join('');
