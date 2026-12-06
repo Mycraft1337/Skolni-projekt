@@ -8,7 +8,6 @@ const stateKey = 'mindtrack.state.v2.test';
 const authKey = 'mindtrack.auth.v2';
 const draftKey = 'mindtrack.drafts.v4.test';
 const ownerId = 'original-owner';
-const recoveryCode = 'a'.repeat(64);
 const remote = [
   { user_id: ownerId, day: '2026-03-01', social_minutes: 75, mood: 3 },
   { user_id: ownerId, day: '2026-03-02', social_minutes: 50, mood: 4 }
@@ -21,9 +20,7 @@ function boot({ saved, hasSession = false, draft, failNextLoad = false } = {}) {
   const get = id => w.document.getElementById(id);
   const state = () => JSON.parse(w.localStorage.getItem(stateKey));
   const session = { user: { id: 'test', is_anonymous: false } };
-  let canonical = hasSession || saved ? ownerId : 'test';
-  let newSessions = 0;
-  let codesCreated = 0;
+  const canonical = hasSession || saved ? ownerId : 'test';
   if (saved) w.localStorage.setItem(stateKey, JSON.stringify(saved));
   if (hasSession) w.localStorage.setItem(authKey, JSON.stringify(session));
   if (draft) w.localStorage.setItem(draftKey, draft);
@@ -57,27 +54,12 @@ function boot({ saved, hasSession = false, draft, failNextLoad = false } = {}) {
           return { data: canonical === ownerId ? remote : [] };
         } }) };
       } }) };
-    },
-    functions: { invoke: async (name, { body }) => {
-      assert.equal(name, 'mindtrack-account');
-      if (body.action === 'create-code') {
-        codesCreated++;
-        return { data: { code: recoveryCode } };
-      }
-      assert.equal(body.action, 'recover');
-      assert.equal(body.code, recoveryCode);
-      canonical = ownerId;
-      return { data: { ownerId } };
-    } }
+    }
   }) };
   w.eval(read('cloud.js'));
   w.mindtrackAccount = { userId: 'test', ownerId: canonical, cloud: new w.MindTrackCloud(w.MINDTRACK_CONFIG) };
   w.eval(['core.js', 'reminders.js', 'extras.js', 'app.js'].map(read).join('\n'));
-  const recover = async () => {
-    get('recoveryInput').value = recoveryCode;
-    await get('recoverForm').onsubmit({ preventDefault() {} });
-  };
-  return { w, get, state, recover, newSessions: () => newSessions, codesCreated: () => codesCreated };
+  return { w, get, state };
 }
 
 (async () => {
@@ -85,29 +67,12 @@ function boot({ saved, hasSession = false, draft, failNextLoad = false } = {}) {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(cachedSession.state().ownerId, ownerId);
   assert.equal(cachedSession.state().entries.length, 2);
-  assert.equal(cachedSession.newSessions(), 0);
-  assert.equal(cachedSession.get('recoverySetup').hidden, false);
   cachedSession.get('closeGuide').click();
-  cachedSession.get('recoverySetup').click();
-  await cachedSession.get('createRecovery').onclick();
-  assert.equal(cachedSession.codesCreated(), 1);
-  assert.equal(cachedSession.get('recoveryOutput').value, recoveryCode);
-  cachedSession.get('confirmRecoverySaved').click();
-  assert.equal(cachedSession.get('recoverySetup').hidden, true);
-  assert.equal(cachedSession.get('recoveryOutput').value, '');
-  assert.equal(cachedSession.w.localStorage.getItem(stateKey).includes(recoveryCode), false);
+  cachedSession.get('accountHelp').click();
+  assert.equal(cachedSession.get('accountHelpDialog').open, true);
+  cachedSession.get('closeAccountHelp').click();
+  assert.equal(cachedSession.get('accountHelpDialog').open, false);
   cachedSession.w.close();
-
-  const newBrowser = boot();
-  await new Promise(resolve => setImmediate(resolve));
-  newBrowser.get('guideRecover').click();
-  assert.equal(newBrowser.get('recoveryDialog').open, true);
-  assert.equal(newBrowser.get('createRecovery').hidden, false);
-  await newBrowser.recover();
-  assert.equal(newBrowser.newSessions(), 0);
-  assert.equal(newBrowser.state().ownerId, ownerId);
-  assert.equal(newBrowser.state().entries.length, 2);
-  newBrowser.w.close();
 
   const localEdit = { schemaVersion: 4, date: '2026-03-01', socialMinutes: 45, mood: 2, dirty: true };
   const existing = boot({
@@ -115,20 +80,18 @@ function boot({ saved, hasSession = false, draft, failNextLoad = false } = {}) {
     draft: localDraft,
     failNextLoad: true
   });
-  existing.get('recoverySettings').click();
-  await existing.recover();
-  assert.match(existing.get('recoveryMessage').textContent, /Offline/);
+  await existing.w.restoreCloud();
+  assert.match(existing.get('syncStatus').textContent, /Offline/);
   assert.deepEqual(existing.state().entries, [localEdit]);
   assert.equal(existing.w.localStorage.getItem(draftKey), localDraft);
-  await existing.recover();
+  await existing.w.restoreCloud();
   assert.deepEqual(existing.state().entries, [localEdit]);
   assert.deepEqual(existing.state().deleted, ['2026-03-02']);
   assert.equal(existing.state().consent, false);
   assert.equal(existing.w.localStorage.getItem(draftKey), localDraft);
-  assert.equal(existing.newSessions(), 0);
   existing.w.close();
 
-  console.log('Recovery UI: passed (cached login, new browser, recovery setup, retry, pending edits and deletions, drafts)');
+  console.log('Account history: passed (returning login, help dialog, retry, pending edits and deletions, drafts)');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

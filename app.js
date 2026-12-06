@@ -4,7 +4,7 @@ let rangeDays=7;
 try {const saved=JSON.parse(localStorage.getItem(KEY));if(saved && Array.isArray(saved.entries))state=saved;}catch{}
 let entries=state.entries;
 const cloud=window.mindtrackAccount.cloud;
-function updateSharingNotice(){ $('sharingNotice').textContent=state.consent?'Uložením se odpovědi automaticky odešlou autorovi školního projektu pod náhodným kódem, bez jména a e-mailu.':'Odesílání je vypnuté. Odpovědi se uloží pouze do tohoto prohlížeče.';$('recoverySetup').hidden=!state.consent||!state.ownerId||Boolean(state.recoverySaved);}
+function updateSharingNotice(){ $('sharingNotice').textContent=state.consent?'Uložením se odpovědi automaticky odešlou autorovi školního projektu pod náhodným kódem, bez jména a e-mailu.':'Odesílání je vypnuté. Odpovědi se uloží pouze do tohoto prohlížeče.';}
 function saveEntries(){updateSharingNotice();entries.sort((a,b)=>b.date.localeCompare(a.date));state.entries=entries;localStorage.setItem(KEY,JSON.stringify(state));}
 function status(message){$('syncStatus').textContent=message;}
 function entrySyncLabel(e){if(e.localOnly)return 'Uloženo v zařízení';return e.dirty?(state.consent?'Čeká na odeslání':'Uloženo v zařízení'):'Odesláno';}
@@ -34,7 +34,7 @@ function mergeCloudHistory(remote){
 }
 async function restoreCloud(){
  if(syncing||busy)return 'Počkej na dokončení odesílání.';
- if(!state.ownerId&&!cloud.hasSavedSession)return 'Pro načtení historie na tomto zařízení zadej obnovovací kód.';
+ if(!state.ownerId&&!cloud.hasSavedSession)return 'Pro načtení historie se přihlas svou přezdívkou a heslem.';
  syncing=true;
  try{await cloud.identify(state.ownerId);state.ownerId=cloud.userId;entries=mergeCloudHistory(await cloud.load());saveEntries();status('Odeslaná historie byla načtena.');refreshStatus();}
  catch(e){status('Historii se nepodařilo načíst: '+e.message);}
@@ -155,7 +155,7 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.0.1';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.0.2';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>b.dataset.view==='entry'?home():showView(b.dataset.view));
 $('topAdd').onclick=()=>home();$('historyAdd').onclick=()=>home();$('viewHistory').onclick=()=>showView('history');$('cancelEntry').onclick=()=>home($('date').value);
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}home($('date').value);};
@@ -175,7 +175,7 @@ $('entryForm').onsubmit=e=>{
  home($('date').value);showToast(morning?'Ranní zápis uložen.':'Večerní zápis uložen.');sync();
 };
 $('exportCsv').onclick=()=>downloadBlob(C.csv(entries),'mindtrack-v4.csv','text/csv;charset=utf-8');
-const backup=document.createElement('button');backup.className='button button-secondary';backup.textContent='Záloha JSON';backup.onclick=()=>downloadBlob(JSON.stringify({version:4,entries:entries.map(C.clean)},null,2),'mindtrack-v4.json','application/json');$('exportCsv').parentElement.appendChild(backup);
+const backup=document.createElement('button');backup.className='button button-secondary';backup.textContent='Export JSON';backup.onclick=()=>downloadBlob(JSON.stringify({version:4,entries:entries.map(C.clean)},null,2),'mindtrack-v4.json','application/json');$('exportCsv').parentElement.appendChild(backup);
 $('importJson').onchange=async e=>{try{if(!available())return;const file=e.target.files[0];if(!file)return;const imported=C.parseBackup(await file.text());if(!confirm('Importovat '+imported.length+' záznamů? Shodné dny budou nahrazeny a při sdílení odeslány.'))return;const map=new Map(entries.map(x=>[x.date,x]));imported.forEach(x=>map.set(x.date,{...x,dirty:true}));entries=[...map.values()];state.deleted=state.deleted.filter(d=>!map.has(d));saveEntries();renderDashboard();renderHistory();sync();}catch(err){showToast(err.message);}finally{e.target.value='';}};
 $('clearAll').onclick=()=>{if(!available()||!confirm('Smazat všechny záznamy? Při obnovení sdílení budou smazány také z databáze.'))return;entries.forEach(e=>queueDelete(e.date));entries=[];saveEntries();renderDashboard();renderHistory();sync();};
 $('privacySettings').onclick=()=>{$('cloudError').textContent='';$('participantCode').textContent=state.ownerId?'Tvůj kód: '+state.ownerId:'';$('withdrawSharing').hidden=!state.ownerId;$('consentDialog').showModal();};

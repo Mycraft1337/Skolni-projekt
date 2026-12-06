@@ -51,7 +51,7 @@
         <button class="button button-primary top-add" id="topAdd">＋ Přidat záznam</button>
       </header>
 
-        <div class="sync-panel"><p id="syncStatus" role="status">Po uložení se záznam automaticky odešle do školního projektu.</p><button class="text-button" id="syncNow" type="button">Synchronizovat</button><button class="text-button" id="recoverySetup" type="button" hidden>Uložit obnovovací kód pro toto ID</button></div>
+        <div class="sync-panel"><p id="syncStatus" role="status">Po uložení se záznam automaticky odešle do školního projektu.</p><button class="text-button" id="syncNow" type="button">Synchronizovat</button></div>
       <div id="updateNotice" class="sync-panel" hidden><p>Je dostupná nová verze. Rozepsané odpovědi zůstanou uložené.</p><button id="applyUpdate" class="button button-primary">Aktualizovat</button></div><nav class="quick-nav"><button type="button" data-view="entry" class="nav-item">Zápis</button><button type="button" data-view="dashboard" class="nav-item">Přehled</button><button type="button" data-view="history" class="nav-item">Historie</button></nav>
       <section class="view active" id="dashboardView">
         <div class="page-heading">
@@ -106,7 +106,7 @@
         <nav class="footer-tools" aria-label="Nápověda a nastavení">
           <button id="showGuide" type="button">Jak vyplňovat</button>
           <button id="reminderSettings" type="button">Připomínky</button>
-          <button id="recoverySettings" type="button">Obnovení a záloha</button>
+          <button id="accountHelp" type="button">Přezdívka a heslo</button>
           <button id="privacySettings" type="button">Soukromí a sdílení</button>
         </nav>
         <div class="footer-meta">
@@ -122,7 +122,7 @@
     <p>Při zapnutém sdílení dostane autor projektu Thomas Eversfield tvé záznamy k vyhodnocení souvislostí mezi sociálními sítěmi, spánkem a náladou.</p>
     <ul><li>Odesílá se čas na sítích, používání před spaním (Ano/Ne), délka a kvalita následujícího spánku, nálada a datum.</li><li>Náhodný kód propojí tvé jednotlivé dny. Nejde tedy o úplně nepropojitelné záznamy. Jméno ani e-mail aplikace nevyžaduje.</li><li>Data se uloží v Supabase; provozovatel při přenosu zpracovává i technické údaje o spojení.</li></ul>
     <p id="participantCode" class="participant-code"></p>
-    <p>Pro přechod na jiné zařízení si předem vytvoř soukromý obnovovací kód v části Obnovení a záloha. Příště se můžeš přihlásit stejnou přezdívkou a heslem. Neodeslané odpovědi uchovej pomocí JSON zálohy.</p>
+    <p>Na jiném zařízení se ke svým odeslaným zápisům dostaneš po přihlášení stejnou přezdívkou a heslem. Rozepsané a neodeslané zápisy zůstávají na zařízení, kde vznikly.</p>
     <p class="consent-note">U nových uživatelů se záznamy po uložení automaticky odesílají. Sdílení můžeš vypnout a ukládat jen místně. Opětovné zapnutí odešle také dosavadní místní záznamy. Sdílení lze pozastavit nebo online smazat odeslaná data; již vytvořené souhrny tím nelze vzít zpět.</p>
     <div class="consent-actions"><button class="button button-secondary" id="declineSharing" type="button">Vypnout odesílání</button><button class="button button-primary" id="acceptSharing" type="button">Zapnout odesílání</button></div>
     <button class="button button-danger" id="withdrawSharing" type="button" hidden>Smazat odeslaná data a ukončit účast</button>
@@ -155,25 +155,19 @@
 <p>Použij přehled času v telefonu, pokud je k dispozici; jinak nejlepší odhad. Zapisuj skutečný spánek, nikoli celou dobu v posteli. Nula je platná odpověď, chybějící zápis není nula.</p>
 <p>Uložené odpovědi se standardně odesílají autorovi pod náhodným kódem. Odesílání můžeš změnit v Soukromí a sdílení. Oznámení jsou volitelná. Není nutné mít obě části hotové.</p>
 <button id="closeGuide" class="button button-primary">Rozumím, začít</button>
-<button id="guideRecover" class="button button-secondary" type="button">Mám obnovovací kód</button>
 </dialog>
-<dialog id="recoveryDialog" class="consent-dialog" aria-labelledby="recoveryTitle">
-<h2 id="recoveryTitle">Obnovení a záloha</h2>
-<p>Na novém zařízení se přihlas stejnou přezdívkou a heslem. Pokud přístup k účtu ztratíš, vytvoř si nový účet a před prvním zápisem zadej původní obnovovací kód. Obnovovací kód umožní přístup k tvým odeslaným záznamům na novém zařízení. Uchovej ho soukromě; kdokoliv s tímto kódem může přistupovat k tvé účasti. Nový kód nahradí předchozí. Již propojená zařízení zůstanou připojená.</p>
-<button id="createRecovery" class="button button-secondary">Vytvořit nový obnovovací kód</button>
-<label id="recoveryOutputLabel" hidden>Tvůj kód – ulož mimo tento prohlížeč <textarea id="recoveryOutput" readonly rows="3"></textarea></label>
-<button id="confirmRecoverySaved" class="button button-primary" type="button" hidden>Kód mám uložený</button>
-<p>Neodeslaná data a rozepsané odpovědi nejsou na serveru. JSON zálohu záznamů stáhneš v Historii.</p>
-<button id="loadCloud" class="button button-secondary">Načíst odeslanou historii</button>
-<form id="recoverForm"><label>Obnovovací kód <input id="recoveryInput" type="password" autocomplete="off" minlength="64" maxlength="64" required></label><button class="button button-primary">Obnovit na tomto zařízení</button></form>
-<p id="recoveryMessage" role="status"></p><button id="closeRecovery" class="text-button">Zavřít</button>
+<dialog id="accountHelpDialog" class="consent-dialog" aria-labelledby="accountHelpTitle">
+  <h2 id="accountHelpTitle">Přezdívka a heslo</h2>
+  <p>Po odhlášení nebo na novém telefonu zvol <strong>Přihlásit se</strong>. Zadej stejnou přezdívku a heslo jako při registraci. V historii pak uvidíš své odeslané zápisy.</p>
+  <p>Přihlašovací údaje si ulož do správce hesel. Autor projektu vidí ve výzkumném přehledu tvoje sdílené odpovědi pod kódem účastníka.</p>
+  <button id="closeAccountHelp" class="button button-primary" type="button">Zavřít</button>
 </dialog>
   <script src="./config.js?v=6.0.0"></script>
   <script src="./core.js?v=6.0.0"></script>
   <script src="./cloud.js?v=6.0.0"></script>
   <script src="./reminders.js?v=6.0.0"></script>
-  <script src="./extras.js?v=6.0.0"></script>
+  <script src="./extras.js?v=6.0.2"></script>
   <script src="./vendor/supabase-2.49.8.js"></script>
-  <script src="./login.js?v=6.0.0" data-app="./app.js?v=6.0.0"></script>
+  <script src="./login.js?v=6.0.0" data-app="./app.js?v=6.0.2"></script>
 </body>
 </html>

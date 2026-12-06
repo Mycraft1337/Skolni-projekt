@@ -2,7 +2,7 @@
 
 ## Přihlášení účastníků (v6)
 
-Pro otevření zápisů je potřeba účet s přezdívkou a heslem. Pro přihlášení na jiném zařízení použij stejný účet. Pokud máš v původním prohlížeči staré anonymní přihlášení, vyber **Vytvořit účet** přímo tam. Registrace převede tento účet pod stejným ID. Obnovovací kód umožňuje obnovit odeslané zápisy i v novém účtu.
+Pro otevření zápisů je potřeba účet s přezdívkou a heslem. Pro přihlášení na jiném zařízení použij stejný účet. Pokud máš v původním prohlížeči staré anonymní přihlášení, vyber **Vytvořit účet** přímo tam. Registrace převede tento účet pod stejným ID. Po přihlášení stejnou přezdívkou a heslem se načtou odeslané zápisy.
 
 Přezdívka se v prohlížeči převede na interní přihlašovací identifikátor. Adresa používá vyhrazenou doménu `login.mindtrack.invalid` a neslouží pro poštu. Heslo ověřuje Supabase Auth. Přehled autora zobrazuje odeslané odpovědi a kód účastníka. Aplikace nepoptává skutečné jméno ani kontaktní e-mail.
 
