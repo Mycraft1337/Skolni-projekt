@@ -73,34 +73,28 @@
       }
       const core=root.MindTrackCore, saved=[];
       for(const entry of entries){
-        const parts=entry.changedParts||core.presentParts(entry);
-        const record=core.row(core.copyParts({},entry,parts),this.userId);
         const identity=core.remoteIdentity(entry);
+        const write=identity?entry.editWrite:entry.firstWrite;
+        const record=core.row(core.copyParts({},write.values,write.parts),this.userId);
         let result;
         if(identity){
           const patch={};
-          for(const field of entry.changedFields||core.answerFields(parts)){
+          for(const field of write.fields){
             const column=core.answerColumns[field];
             patch[column]=record[column];
           }
-          for(const part of parts)patch[part+'_recorded_at']=record[part+'_recorded_at'];
-          let update=this.client.from('mindtrack_entries').update(patch).eq('user_id',this.userId).eq('day',entry.date);
-          if(identity!=='legacy')update=update.eq('entry_id',identity);
-          result=await update.select('*').maybeSingle();
-          if(!result.error&&!result.data){
-            saved.push({date:entry.date,deletedRemotely:true});
-            continue;
-          }
-        }else{
-          const first=entry.firstWrite;
-          const initial=core.row(core.copyParts({},first.values,first.parts),this.userId);
-          result=await this.client.rpc('mindtrack_initial_save',{
-            p_request:first.id,p_day:entry.date,p_record:initial,p_parts:first.parts
+          for(const part of write.parts)patch[part+'_recorded_at']=record[part+'_recorded_at'];
+          result=await this.client.rpc('mindtrack_edit_entry',{
+            p_request:write.id,p_day:entry.date,p_entry:identity==='legacy'?null:identity,p_patch:patch
           });
-          if(!result.error&&Array.isArray(result.data)&&!result.data.length){
-            saved.push({date:entry.date,deletedRemotely:true});
-            continue;
-          }
+        }else{
+          result=await this.client.rpc('mindtrack_initial_save',{
+            p_request:write.id,p_day:entry.date,p_record:record,p_parts:write.parts
+          });
+        }
+        if(!result.error&&Array.isArray(result.data)&&!result.data.length){
+          saved.push({date:entry.date,deletedRemotely:true});
+          continue;
         }
         if(result.error)throw result.error;
         const row=Array.isArray(result.data)?result.data[0]:result.data;

@@ -81,7 +81,7 @@ function boot({ saved, hasSession = false, draft, failNextLoad = false } = {}) {
     failNextLoad: true
   });
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(existing.get('syncStatus').textContent, /Offline/);
+  assert.match(existing.get('syncStatus').textContent, /Zkontroluj připojení/);
   assert.deepEqual(existing.state().entries, [localEdit]);
   assert.equal(existing.w.localStorage.getItem(draftKey), localDraft);
   await existing.w.restoreCloud();

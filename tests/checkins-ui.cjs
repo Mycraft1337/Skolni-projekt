@@ -21,6 +21,10 @@ function submit(t){t.d.getElementById('entryForm').dispatchEvent(new t.w.Event('
  assert.equal(t.d.getElementById('entryForm').hidden,true);
  t.d.getElementById('morningChoice').click();
  assert.equal(t.d.querySelector('.day-block').hidden,true);assert.equal(t.d.querySelector('[name=mood]').disabled,true);
+ wheel(t,'sleepM',30);wheel(t,'sleepH',24);
+ assert.equal(t.d.getElementById('sleepM').value,'0');
+ assert.equal(t.d.querySelectorAll('#sleepMWheel [role=option]').length,1);
+ assert.ok(t.d.querySelector('[data-wheel=sleepM]').disabled);
  wheel(t,'sleepH',7);wheel(t,'sleepM',30);choose(t,'sleepQuality',4);choose(t,'beforeBed','yes');
  t.d.getElementById('eveningChoice').click();t.d.getElementById('morningChoice').click();
  assert.equal(t.d.getElementById('sleepH').value,'7'); // independent unsaved draft retained
@@ -38,6 +42,9 @@ function submit(t){t.d.getElementById('entryForm').dispatchEvent(new t.w.Event('
  assert.equal(t.w.average(s.entries,"sleepHours"),7.5);
  t.d.getElementById('eveningChoice').click();wheel(t,'socialM',30);submit(t);await settle();
  assert.equal(t.state().entries.length,2);assert.equal(t.state().entries.find(e=>e.date===C.today()).socialMinutes,150);
+ assert.equal(t.d.getElementById('historyCount').textContent,'2 záznamy');
+ assert.equal(t.d.getElementById('moodCount').textContent,'1 odpověď');
+ assert.equal(t.d.getElementById('avgMood').textContent,'3,0 / 5');
  const offline=boot({...t.state(),consent:false});offline.d.getElementById('morningChoice').click();wheel(offline,'sleepM',45);submit(offline);await settle();assert.equal(offline.uploads.length,1);assert.deepEqual(offline.uploads[0][0].changedParts,['morning']);
  // Existing v2/v3 records remain; opening/editing one half never erases the other.
  const legacy=boot({entries:[{schemaVersion:2,date:C.yesterday(),socialMinutes:80,mood:4,sleepHours:8,sleepQuality:3,bedMinutes:20}],deleted:[],consent:false,ownerId:null});

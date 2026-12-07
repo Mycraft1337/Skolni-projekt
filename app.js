@@ -123,8 +123,9 @@ async function uploadPending(){
  await changeState(()=>{
   batch=entries.filter(e=>e.dirty);
   for(const entry of batch){
-   if(!C.remoteIdentity(entry)&&!entry.firstWrite){
-    entry.firstWrite={id:crypto.randomUUID(),values:C.clean(entry),parts:C.pendingParts(entry),fields:C.pendingFields(entry)};
+   const key=C.remoteIdentity(entry)?'editWrite':'firstWrite';
+   if(!entry[key]){
+    entry[key]={id:crypto.randomUUID(),values:C.clean(entry),parts:C.pendingParts(entry),fields:C.pendingFields(entry)};
    }
   }
   deleted=[...state.deleted];versions={...state.deletionVersions};
@@ -137,7 +138,9 @@ async function uploadPending(){
    const index=entries.findIndex(e=>e.date===sent.date);
    if(index<0)continue;
    const current=entries[index],reply=saved.find(e=>e.date===sent.date);
-   if(sent.firstWrite && sent.firstWrite.id!==current.firstWrite?.id)continue;
+   const key=sent.editWrite?'editWrite':'firstWrite';
+   const write=sent[key];
+   if(write && write.id!==current[key]?.id)continue;
    if(reply?.deletedRemotely){
     if(C.remoteIdentity(current)!==C.remoteIdentity(sent))continue;
     if(current.localParts?.length){
@@ -146,8 +149,8 @@ async function uploadPending(){
     $('syncConflict').hidden=false;
     continue;
    }
-   const sentFields=sent.firstWrite?.fields||C.pendingFields(sent);
-   const sentValues=sent.firstWrite?.values||sent;
+   const sentFields=write?.fields||C.pendingFields(sent);
+   const sentValues=write?.values||sent;
    const stillPending=C.pendingFields(current).filter(field=>!sentFields.includes(field)||current[field]!==sentValues[field]);
    entries[index]=overlayLocal(reply||sent,current,stillPending);
   }
@@ -169,7 +172,7 @@ async function sync(){
  try{
   await lock('cloud',uploadPending);
  }catch(error){
-  status('Uloženo v zařízení. Odeslání se nezdařilo: '+error.message);
+  status('Změny jsou uložené v zařízení. Odeslání se automaticky zkusí znovu.');
   retryTimer=setTimeout(sync,30000);
  }finally{
   syncing=false;refreshStatus();
@@ -181,7 +184,11 @@ function mergeHistory(remote) {
  const history=new Map(remote.map(e=>[e.date,e]));
  for(const entry of entries){
   if(entry.keepIfMissing&&!history.has(entry.date)){entry.localParts=C.presentParts(entry);entry.remoteId=null;}
-  if(entry.dirty||entry.localParts?.length)history.set(entry.date,overlayLocal(history.get(entry.date),entry,C.pendingFields(entry)));
+  if(entry.dirty||entry.localParts?.length){
+   const merged=overlayLocal(history.get(entry.date),entry,C.pendingFields(entry));
+   if(entry.firstWrite||entry.editWrite)Object.assign(merged,{firstWrite:entry.firstWrite,editWrite:entry.editWrite,remoteId:C.remoteIdentity(entry)});
+   history.set(entry.date,merged);
+  }
  }
  for(const day of [...state.deleted,...(state.hiddenDates||[])])history.delete(day);
  entries=[...history.values()];state.ownerId=cloud.userId;
@@ -199,7 +206,7 @@ async function restoreCloud(){
    if(activePeriod&&!$('entryForm').hidden)openForm(activePeriod);
    status('Odeslaná historie byla načtena.');
   });
- }catch(error){status('Historii se nepodařilo načíst: '+error.message);}
+ }catch(error){status(hasPending()?'Změny jsou uložené v zařízení. Odeslání se automaticky zkusí znovu.':'Historii se nepodařilo načíst. Zkontroluj připojení a zkus to znovu.');}
  refreshStatus();
  if(hasPending()&&!retryTimer)sync();
 }
@@ -308,9 +315,16 @@ function openForm(period){
  if(draft)for(const [name,value]of Object.entries(draft)){for(const el of document.getElementsByName(name)){if(el.type==='radio')el.checked=el.value===value;else el.value=value;}}
  updatePeriodLabels();updateChoices();refreshWheels();
 }
-function renderDashboard(){const list=recentDays();for(const [id,key,formatter] of [['avgSocial','socialMinutes',minutesLabel],['avgSleep','sleepHours',hoursLabel],['avgMood','mood',v=>v.toFixed(1)+' / 5']]){const v=average(list,key);$(id).textContent=v===null?'—':formatter(v);}$('entryCount').textContent=list.filter(e=>C.hasMorning(e)&&C.hasEvening(e)).length;for(const [id,key] of [['socialCount','socialMinutes'],['sleepCount','sleepHours'],['moodCount','mood']])$(id).textContent=list.filter(e=>e[key]!=null).length+' odpovědí';$('trendChart').innerHTML=makeChart(list);renderInsights(list);$('recentEntries').innerHTML=entries.slice(0,4).map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
+const moodFormat=new Intl.NumberFormat('cs-CZ',{minimumFractionDigits:1,maximumFractionDigits:1});
+const czechPlurals=new Intl.PluralRules('cs-CZ');
+function counted(n,one,few,many){
+ const form=czechPlurals.select(n);
+ return n+' '+(form==='one'?one:form==='few'?few:many);
+}
+function recordCount(n){return counted(n,'záznam','záznamy','záznamů');}
+function renderDashboard(){const list=recentDays();for(const [id,key,formatter] of [['avgSocial','socialMinutes',minutesLabel],['avgSleep','sleepHours',hoursLabel],['avgMood','mood',v=>moodFormat.format(v)+' / 5']]){const v=average(list,key);$(id).textContent=v===null?'—':formatter(v);}$('entryCount').textContent=list.filter(e=>C.hasMorning(e)&&C.hasEvening(e)).length;for(const [id,key] of [['socialCount','socialMinutes'],['sleepCount','sleepHours'],['moodCount','mood']])$(id).textContent=counted(list.filter(e=>e[key]!=null).length,'odpověď','odpovědi','odpovědí');$('trendChart').innerHTML=makeChart(list);renderInsights(list);$('recentEntries').innerHTML=entries.slice(0,4).map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
 function entryRow(e){return `<div class="entry-row"><div>${esc(formatDate(e.date))}<small class="entry-sub">Den a následující noc · ${entrySyncLabel(e)}</small></div><div>${e.socialMinutes==null?'—':minutesLabel(e.socialMinutes)}<small> na sítích</small></div><div>${e.sleepHours==null?'—':hoursLabel(e.sleepHours)}<small> spánek${e.sleepQuality==null?'':` (${e.sleepQuality}/5)`}</small></div><div>Nálada ${e.mood==null?'—':e.mood+'/5'}</div><div class="row-actions"><button class="text-button" data-edit="${esc(e.date)}" data-period="evening">Večer</button><button class="text-button" data-edit="${esc(e.date)}" data-period="morning" ${e.date>=C.today()?'disabled title="Zapiš až následující ráno"':''}>Noc / ráno</button><button class="icon-button" data-delete="${esc(e.date)}" aria-label="Smazat">×</button></div></div>`;}
-function renderHistory(){renderCalendar();$('historyCount').textContent=entries.length+' záznamů';$('historyEntries').innerHTML=entries.map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
+function renderHistory(){renderCalendar();$('historyCount').textContent=recordCount(entries.length);$('historyEntries').innerHTML=entries.map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
 function wireRows(){
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{
   navigate('entry',b.dataset.period==='morning'?C.shiftDay(b.dataset.edit,1):b.dataset.edit,b.dataset.period);
@@ -349,7 +363,7 @@ function putParts(record,parts,fields=C.answerFields(parts),base=null){
  for(const part of parts)updated[part+'RecordedAt']=record[part+'RecordedAt'];
  updated.schemaVersion=updated.bedMinutes!=null?2:4;
  entries=entries.filter(e=>e.date!==record.date);
- entries.push({...C.clean(updated),firstWrite:old?.firstWrite,remoteId:C.remoteIdentity(base)||C.remoteIdentity(old),dirty:true,changedFields,changedParts,localParts});
+ entries.push({...C.clean(updated),firstWrite:old?.firstWrite,editWrite:old?.editWrite,remoteId:C.remoteIdentity(base)||C.remoteIdentity(old),dirty:true,changedFields,changedParts,localParts});
  state.deleted=state.deleted.filter(day=>day!==record.date);
  state.hiddenDates=state.hiddenDates?.filter(day=>day!==record.date);
 }
@@ -387,40 +401,53 @@ function showToast(message) {
 
 
 function makeChart(list) {
-  if(!list.length) return '<div class="empty-state">Zatím tu nejsou data. Přidej svůj první denní záznam.</div>';
+  if(!list.length){
+    let message='Přidej svůj první denní záznam.';
+    if(entries.some(entry=>entry.date===C.today()))message='Dnešní zápis je uložený. V grafu se zobrazí zítra.';
+    else if(entries.length)message='Ve vybraném období nemáš žádné zápisy.';
+    return '<div class="empty-state">'+message+'</div>';
+  }
   const days=[];
   for(let i=rangeDays-1;i>=0;i--){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-1-i);const iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;days.push({iso,label:d.toLocaleDateString("cs-CZ",rangeDays>7?{day:"numeric",month:"numeric"}:{weekday:"short"}),entry:list.find(e=>e.date===iso)});}
-  const W=620,H=230,left=42,right=18,top=20,bottom=35,plotW=W-left-right,plotH=H-top-bottom;
+  const W=$('trendChart').clientWidth||620,H=210,left=38,right=24,top=16,bottom=32,plotW=W-left-right,plotH=H-top-bottom;
   const x=i=>left+(days.length===1?plotW/2:i*plotW/(rangeDays-1));
   const y=v=>top+plotH-(v/24)*plotH;
   let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graf času na sociálních sítích a délky spánku za vybrané období">`;
-  [0,6,12,18,24].forEach(v=>{svg+=`<line x1="${left}" y1="${y(v)}" x2="${W-right}" y2="${y(v)}" stroke="#edf0f6" stroke-width="1"/><text x="${left-10}" y="${y(v)+4}" fill="#a1a9b7" font-size="10" text-anchor="end">${v}</text>`;});
-  const path=(key,scale)=>days.map((d,i)=>d.entry?`${i?"L":"M"} ${x(i)} ${y(Math.min(24,Number(d.entry[key])*scale))}`:"").filter(Boolean).join(" ");
+  [0,6,12,18,24].forEach(v=>{svg+=`<line x1="${left}" y1="${y(v)}" x2="${W-right}" y2="${y(v)}" stroke="#edf0f6" stroke-width="1"/><text x="${left-10}" y="${y(v)+4}" fill="#586579" font-size="12" text-anchor="end">${v} h</text>`;});
   // Break lines where dates are missing.
   const segments=key=>{let out=[],cur=[];days.forEach((d,i)=>{if(d.entry && d.entry[key]!=null)cur.push([x(i),y(Math.min(24,Number(d.entry[key])*(key==="socialMinutes"?1/60:1)))]);else if(cur.length){out.push(cur);cur=[];}});if(cur.length)out.push(cur);return out;};
   segments("socialMinutes").forEach(seg=>{svg+=`<polyline fill="none" stroke="#7967e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${seg.map(p=>p.join(",")).join(" ")}"/>`;seg.forEach(p=>svg+=`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="#7967e8" stroke="#fff" stroke-width="2"/>`);});
   segments("sleepHours").forEach(seg=>{svg+=`<polyline fill="none" stroke="#4698df" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${seg.map(p=>p.join(",")).join(" ")}"/>`;seg.forEach(p=>svg+=`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="#4698df" stroke="#fff" stroke-width="2"/>`);});
-  days.forEach((d,i)=>{if(rangeDays>7&&i%Math.ceil(rangeDays/7)!==0&&i!==rangeDays-1)return;svg+=`<text x="${x(i)}" y="${H-12}" fill="#929bad" font-size="10" text-anchor="middle">${esc(d.label)}</text>`;});
+  const tickCount=Math.min(7,days.length,Math.max(2,Math.floor(plotW/(rangeDays>7?54:32))+1));
+  const ticks=new Set(Array.from({length:tickCount},(_,i)=>Math.round(i*(days.length-1)/(tickCount-1))));
+  days.forEach((d,i)=>{if(!ticks.has(i))return;svg+=`<text x="${x(i)}" y="${H-12}" fill="#586579" font-size="12" text-anchor="middle">${esc(d.label)}</text>`;});
   svg+="</svg>";return svg;
+}
+if(window.ResizeObserver){
+ let chartWidth=0;
+ new ResizeObserver(([change])=>{
+  const width=change.contentRect.width;
+  if(width && width!==chartWidth){chartWidth=width;$('trendChart').innerHTML=makeChart(recentDays());}
+ }).observe($('trendChart'));
 }
 function renderInsights(list) {
   list=list.filter(e=>C.hasMorning(e)&&C.hasEvening(e));
   const insights=[];
-  if(list.length<3) insights.push(["✦","Sbírej první data",`Máš ${list.length} úplných dvojic den + noc. Po alespoň třech dnech půjde lépe sledovat vlastní vzorce.`]);
+  if(list.length<3) insights.push(["✦","Sbírej první data",`Máš ${counted(list.length,'úplnou dvojici','úplné dvojice','úplných dvojic')} den + noc. Po alespoň třech dnech půjde lépe sledovat vlastní vzorce.`]);
   if(list.length>=3) {
     const s=average(list,"socialMinutes"), sl=average(list,"sleepHours"), m=average(list,"mood");
     insights.push(["◷","Čas na sítích",`Z úplných dvojic za vybrané období máš průměr ${minutesLabel(s)} denně. Ber to jako orientační přehled, ne jako dobré nebo špatné skóre.`]);
     insights.push(["☾","Spánek",`Průměrná délka spánku v záznamech je ${hoursLabel(sl)}. Kvalita spánku se může lišit den ode dne.`]);
-    insights.push(["☺","Nálada",`Průměrné hodnocení nálady je ${m.toFixed(1).replace(".",",")} z 5. Jednotlivé hodnocení je subjektivní a běžně kolísá.`]);
+    insights.push(["☺","Nálada",`Průměrné hodnocení nálady je ${moodFormat.format(m)} z 5. Jednotlivé hodnocení je subjektivní a běžně kolísá.`]);
     if(list.length>=5) {
       const answers=list.filter(e=>typeof e.beforeBed==='boolean'), yes=answers.filter(e=>e.beforeBed).length;
-      insights.push(["⌁","Večerní používání",`Z ${answers.length} nových odpovědí uvádíš používání sítí před spaním ${yes}×. Starší minutové záznamy se do tohoto počtu nezahrnují.`]);
+      insights.push(["⌁","Večerní používání",`Počet odpovědí: ${answers.length}. Používání sítí před spaním uvádíš ${yes}×. Starší minutové záznamy se do tohoto počtu nezahrnují.`]);
     }
   }
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.3.1';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.3.2';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 $('topAdd').onclick=$('historyAdd').onclick=()=>navigate('entry');$('viewHistory').onclick=()=>navigate('history');$('cancelEntry').onclick=()=>navigate('entry',followsToday?undefined:$('date').value,null,'replace');
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}navigate('entry',$('date').value);};
@@ -464,7 +491,7 @@ $('importJson').onchange=async e=>{
   if(!available())return;
   const file=e.target.files[0];if(!file)return;
   const imported=C.parseBackup(await file.text());
-  if(!confirm('Importovat '+imported.length+' záznamů? Vyplněné části se uloží a odešlou autorovi projektu.'))return;
+  if(!confirm('Importovat '+recordCount(imported.length)+'? Vyplněné části se uloží a odešlou autorovi projektu.'))return;
   await changeState(()=>{for(const entry of imported)putParts(entry,C.presentParts(entry));});
   refreshStatus();sync();
  }catch(error){showToast(error.message);}finally{e.target.value='';}
@@ -488,7 +515,7 @@ $('withdrawSharing').onclick=async()=>{
    // tab closes or the successful response is lost. Pending edits stay local.
    for(const entry of entries){
     entry.localParts=[...new Set([...(entry.localParts||[]),...C.pendingParts(entry)])];
-    entry.dirty=false;entry.changedParts=[];entry.keepIfMissing=true;
+    entry.dirty=false;entry.changedParts=[];entry.keepIfMissing=true;delete entry.firstWrite;delete entry.editWrite;
    }
    persistState();
    await cloud.withdraw(versions);
@@ -515,10 +542,51 @@ function updatePeriodLabels(){
  $('nightHeading').textContent='Jaká byla tvoje noc?';$('nightDates').textContent=formatDate(C.shiftDay(day,-1),opts)+' → '+formatDate(day,opts);
  $('saveCheckin').textContent=activePeriod==='morning'?'Uložit ranní zápis':'Uložit večerní zápis';
 }
-function initWheels(){document.querySelectorAll('.time-wheel').forEach(w=>{const input=$(w.dataset.input),values=['',...Array.from({length:Number(w.dataset.max)+1},(_,i)=>String(i))];w.innerHTML=values.map((v,i)=>`<div class="time-option" role="option" id="${input.id}Option${i}" data-index="${i}" aria-selected="false">${v===''?'—':v.padStart(2,'0')}</div>`).join('');
- const select=(i,emit=true,scroll=true)=>{i=Math.max(0,Math.min(values.length-1,i));const changed=input.value!==values[i];input.value=values[i];w.querySelectorAll('.time-option').forEach((o,j)=>{o.setAttribute('aria-selected',String(i===j));});w.setAttribute('aria-activedescendant',input.id+'Option'+i);if(scroll)w.scrollTop=i*40;if(emit&&changed)input.dispatchEvent(new Event('input',{bubbles:true}));};
- w.refresh=()=>select(Math.max(0,values.indexOf(input.value)),false);w.move=step=>select(values.indexOf(input.value)+step);w.addEventListener('scroll',()=>{if(!input.disabled&&w.closest('.view').classList.contains('active')&&!$('entryForm').hidden)select(Math.round(w.scrollTop/40),true,false);});w.addEventListener('click',e=>{const o=e.target.closest('.time-option');if(o)select(Number(o.dataset.index));});w.addEventListener('keydown',e=>{const steps={ArrowUp:-1,ArrowDown:1,PageUp:-5,PageDown:5};if(e.key in steps){e.preventDefault();w.move(steps[e.key]);}else if(e.key==='Home'||e.key==='End'){e.preventDefault();select(e.key==='Home'?1:values.length-1);}});
- });document.querySelectorAll('[data-wheel]').forEach(b=>b.onclick=()=>$(b.dataset.wheel+'Wheel').move(Number(b.dataset.step)));}
+function initWheels(){
+ document.querySelectorAll('.time-wheel').forEach(w=>{
+  const input=$(w.dataset.input), isMinutes=input.id.endsWith('M');
+  const prefix=input.id.slice(0,-1);
+  const allValues=['',...Array.from({length:Number(w.dataset.max)+1},(_,i)=>String(i))];
+  const buttons=document.querySelectorAll('[data-wheel="'+input.id+'"]');
+  let values;
+  function refresh(emit=false){
+   const limited=isMinutes && $(prefix+'H').value==='24';
+   const next=limited?['0']:allValues;
+   if(!values || next.length!==values.length){
+    values=next;
+    w.innerHTML=values.map((v,i)=>`<div class="time-option" role="option" id="${input.id}Option${i}" data-index="${i}">${v===''?'—':v.padStart(2,'0')}</div>`).join('');
+   }
+   w.setAttribute('aria-disabled',String(limited));
+   buttons.forEach(button=>button.disabled=input.disabled||limited);
+   select(Math.max(0,values.indexOf(input.value)),emit);
+  }
+  function select(index,emit=true,scroll=true){
+   const i=Math.max(0,Math.min(values.length-1,index)),changed=input.value!==values[i];
+   input.value=values[i];
+   w.querySelectorAll('.time-option').forEach((o,j)=>o.setAttribute('aria-selected',String(i===j)));
+   w.setAttribute('aria-activedescendant',input.id+'Option'+i);
+   if(scroll)w.scrollTop=i*40;
+   if(emit&&changed){
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    if(!isMinutes)$(prefix+'MWheel').refresh(true);
+   }
+  }
+  w.refresh=refresh;
+  w.move=step=>select(values.indexOf(input.value)+step);
+  buttons.forEach(button=>button.onclick=()=>w.move(Number(button.dataset.step)));
+  w.addEventListener('scroll',()=>{
+   if(!input.disabled&&!$('entryForm').hidden&&w.closest('.view').classList.contains('active'))
+    select(Math.round(w.scrollTop/40),true,false);
+  });
+  w.addEventListener('click',event=>{const option=event.target.closest('.time-option');if(option)select(Number(option.dataset.index));});
+  w.addEventListener('keydown',event=>{
+   const steps={ArrowUp:-1,ArrowDown:1,PageUp:-5,PageDown:5};
+   if(event.key in steps){event.preventDefault();w.move(steps[event.key]);}
+   else if(event.key==='Home'||event.key==='End'){event.preventDefault();select(event.key==='Home'?1:values.length-1);}
+  });
+  refresh();
+ });
+}
 function refreshWheels(){document.querySelectorAll('.time-wheel').forEach(w=>w.refresh());}
 initWheels();$('formPrivacy').onclick=()=>$('privacySettings').click();
 $('homeLink').onclick=event=>{event.preventDefault();navigate('entry');};

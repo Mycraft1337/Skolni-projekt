@@ -5,25 +5,28 @@ const Cloud = require('../cloud.js');
   const cloud = new Cloud({});
   cloud.userId = 'participant';
   let row = {day:'2026-05-04',entry_id:'original',social_minutes:60,mood:2};
-  let filter = {}, patch;
-  const query = {
-    update(values) { patch=values; filter={}; return this; },
-    eq(key,value) { filter[key]=value; return this; },
-    select() { return this; },
-    async maybeSingle() {
-      if(row?.entry_id!==filter.entry_id)return {data:null};
-      Object.assign(row,patch);return {data:row};
+  const edit = {date:row.day,remoteId:'original',socialMinutes:120,mood:4,dirty:true};
+  edit.editWrite={id:'first-edit',values:{...edit},parts:['evening'],fields:['socialMinutes']};
+  const applied=new Set();
+  cloud.client = {async rpc(name,args){
+    assert.equal(name,'mindtrack_edit_entry');
+    assert.equal(args.p_day,edit.date);
+    assert.equal(args.p_entry,'original');
+    assert.equal(args.p_request,edit.editWrite.id);
+    assert.equal(Object.hasOwn(args.p_patch,'mood'),false);
+    if(row?.entry_id!==args.p_entry)return {data:[]};
+    if(!applied.has(args.p_request)){
+      applied.add(args.p_request);
+      Object.assign(row,args.p_patch);
     }
-  };
-  cloud.client = {from:()=>query};
-  const edit = {date:row.day,remoteId:'original',socialMinutes:120,mood:4,
-    changedParts:['evening'],changedFields:['socialMinutes'],dirty:true};
+    return {data:[row]};
+  }};
+  edit.socialMinutes=180; // Another local change while the original request is outstanding.
   const [saved]=await cloud.upload([edit],[]);
   assert.equal(saved.socialMinutes,120);
   assert.equal(saved.mood,2);
-  assert.equal(filter.user_id,cloud.userId);
-  assert.equal(filter.day,edit.date);
-  assert.equal(Object.hasOwn(patch,'mood'),false);
+  row.social_minutes=90;
+  assert.equal((await cloud.upload([edit],[]))[0].socialMinutes,90);
   for(const replacement of [null,{...row,entry_id:'recreated',social_minutes:30}]){
     row=replacement;
     assert.deepEqual(await cloud.upload([edit],[]),[{date:edit.date,deletedRemotely:true}]);
