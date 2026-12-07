@@ -78,7 +78,9 @@
     if (current.data.session?.user.id !== userId) throw Error('Přihlášení se změnilo. Zkus to znovu.');
     activeUser = userId;
     checkSession(current.data.session);
-    window.mindtrackAccount = { userId, ownerId, cloud };
+    let showDiary;
+    const visible = new Promise(resolve => { showDiary = resolve; });
+    window.mindtrackAccount = { userId, ownerId, cloud, visible };
     const script = document.createElement('script');
     script.src = appSource;
     await new Promise((resolve, reject) => {
@@ -90,6 +92,7 @@
     get('accountForm').reset();
     get('accountGate').hidden = true;
     get('participantApp').hidden = false;
+    showDiary();
   }
 
   async function alias(name) {

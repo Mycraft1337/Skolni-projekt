@@ -20,6 +20,9 @@ function readState(){
  }
  delete state.consent;
  for(const entry of entries){
+  // Older clients removed the day from the queue but retained its deletion ID.
+  if(entry.dirty&&!C.remoteIdentity(entry)&&state.deletionIds?.[entry.date]&&!state.deleted.includes(entry.date))
+   state.deleted.push(entry.date);
   if(entry.localOnly){
    entry.localParts=C.presentParts(entry);
    delete entry.localOnly;
@@ -121,7 +124,7 @@ async function uploadPending(){
  await cloud.identify(state.ownerId);
  let batch,deleted,versions,ids,cancelled;
  await changeState(()=>{
-  batch=entries.filter(e=>e.dirty);
+  batch=entries.filter(e=>e.dirty && !(state.deleted.includes(e.date)&&state.deletionIds?.[e.date]==='legacy'));
   for(const entry of batch){
    const key=C.remoteIdentity(entry)?'editWrite':'firstWrite';
    if(!entry[key]){
@@ -182,6 +185,7 @@ async function sync(){
 
 function mergeHistory(remote) {
  const history=new Map(remote.map(e=>[e.date,e]));
+ for(const day of [...state.deleted,...(state.hiddenDates||[])])history.delete(day);
  for(const entry of entries){
   if(entry.keepIfMissing&&!history.has(entry.date)){entry.localParts=C.presentParts(entry);entry.remoteId=null;}
   if(entry.dirty||entry.localParts?.length){
@@ -190,7 +194,6 @@ function mergeHistory(remote) {
    history.set(entry.date,merged);
   }
  }
- for(const day of [...state.deleted,...(state.hiddenDates||[])])history.delete(day);
  entries=[...history.values()];state.ownerId=cloud.userId;
 }
 
@@ -217,16 +220,39 @@ let activePeriod=null, followsToday=true, displayedToday=C.today();
 const DRAFT_KEY='mindtrack.drafts.v4.'+window.mindtrackAccount.userId;
 try{if(!localStorage.getItem(DRAFT_KEY)&&sessionStorage.getItem(DRAFT_KEY))localStorage.setItem(DRAFT_KEY,sessionStorage.getItem(DRAFT_KEY));}catch{}
 function draftKey(){return $('date').value+':'+activePeriod;}
-function readDraft(key){
- try{
-  const saved=localStorage.getItem(DRAFT_KEY+'.'+key);
-  if(saved!==null)return JSON.parse(saved);
-  return JSON.parse(localStorage.getItem(DRAFT_KEY)||'{}')[key];
- }catch{return null;}
+function sharedDraft(key){
+ const saved=localStorage.getItem(DRAFT_KEY+'.'+key);
+ return saved!==null?JSON.parse(saved):JSON.parse(localStorage.getItem(DRAFT_KEY)||'{}')[key];
 }
-function writeDraft(key,values){
- // Each day and period has its own slot so typing in another tab cannot erase it.
- localStorage.setItem(DRAFT_KEY+'.'+key,JSON.stringify(values));
+function draftGeneration(key){
+ return (localStorage.getItem(DRAFT_KEY+'.reset')||'')+'/'+(localStorage.getItem(DRAFT_KEY+'.reset.'+key)||'');
+}
+function tabDraft(key){
+ const draft=JSON.parse(sessionStorage.getItem(DRAFT_KEY+'.'+key)||'null');
+ return draft?.generation===draftGeneration(key)?draft.fields:{};
+}
+function readDraft(key){
+ try{return {...sharedDraft(key),...tabDraft(key)};}catch{return {};}
+}
+function saveDraftField(key,name,value){
+ const slot=DRAFT_KEY+'.'+key;
+ sessionStorage.setItem(slot,JSON.stringify({generation:draftGeneration(key),fields:{...tabDraft(key),[name]:value}}));
+ localStorage.setItem(slot,JSON.stringify({...sharedDraft(key),[name]:value}));
+}
+function clearSubmittedDraft(key,form){
+ const slot=DRAFT_KEY+'.'+key;
+ const remaining=fields=>Object.fromEntries(Object.entries(fields||{}).filter(([name,value])=>form.get(name)!==value));
+ const shared=remaining(sharedDraft(key));
+ localStorage.setItem(slot,JSON.stringify(Object.keys(shared).length?shared:null));
+ const own=remaining(tabDraft(key));
+ if(Object.keys(own).length)sessionStorage.setItem(slot,JSON.stringify({generation:draftGeneration(key),fields:own}));
+ else sessionStorage.removeItem(slot);
+}
+function discardDraft(key){
+ const slot=DRAFT_KEY+'.'+key;
+ localStorage.setItem(DRAFT_KEY+'.reset.'+key,crypto.randomUUID());
+ localStorage.setItem(slot,'null');
+ sessionStorage.removeItem(slot);
 }
 function home(day, follow=day===undefined){
  if(!available())return;
@@ -338,8 +364,8 @@ async function deleteDays(day){
   await changeState(()=>{
    for(const date of days){
     queueDelete(date);
-    writeDraft(date+':evening',null);
-    writeDraft(C.shiftDay(date,1)+':morning',null);
+    discardDraft(date+':evening');
+    discardDraft(C.shiftDay(date,1)+':morning');
    }
    if(!day){
     for(const storage of [localStorage,sessionStorage]){
@@ -347,6 +373,7 @@ async function deleteDays(day){
       if(key===DRAFT_KEY||key.startsWith(DRAFT_KEY+'.'))storage.removeItem(key);
      }
     }
+    localStorage.setItem(DRAFT_KEY+'.reset',crypto.randomUUID());
    }
    entries=entries.filter(e=>!days.includes(e.date));
   });
@@ -364,7 +391,7 @@ function putParts(record,parts,fields=C.answerFields(parts),base=null){
  updated.schemaVersion=updated.bedMinutes!=null?2:4;
  entries=entries.filter(e=>e.date!==record.date);
  entries.push({...C.clean(updated),firstWrite:old?.firstWrite,editWrite:old?.editWrite,remoteId:C.remoteIdentity(base)||C.remoteIdentity(old),dirty:true,changedFields,changedParts,localParts});
- state.deleted=state.deleted.filter(day=>day!==record.date);
+ // Keep a pending deletion ahead of the replacement's first upload.
  state.hiddenDates=state.hiddenDates?.filter(day=>day!==record.date);
 }
 function downloadBlob(content,name,type){const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -447,7 +474,7 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.3.2';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.3.3';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 $('topAdd').onclick=$('historyAdd').onclick=()=>navigate('entry');$('viewHistory').onclick=()=>navigate('history');$('cancelEntry').onclick=()=>navigate('entry',followsToday?undefined:$('date').value,null,'replace');
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}navigate('entry',$('date').value);};
@@ -469,7 +496,6 @@ $('entryForm').onsubmit=async e=>{
  else{record.socialMinutes=Number(f.get('socialH'))*60+Number(f.get('socialM'));record.mood=Number(f.get('mood'));if(old?.schemaVersion!==2)record.schemaVersion=4;}
  const error=C.validate(record);if(error){$('formMessage').textContent=error;return;}
  const part=activePeriod, draft=draftKey(), selectedDay=$('date').value;
- const savedDraft=JSON.stringify(readDraft(draft));
  record[part+'RecordedAt']=new Date().toISOString();
  const base=formBase;
  const hasSavedPart=morning?C.hasMorning(base):C.hasEvening(base);
@@ -480,7 +506,7 @@ $('entryForm').onsubmit=async e=>{
  });
  try{if(fields.length)await changeState(()=>putParts(record,[part],fields,base));}
  catch(error){$('formMessage').textContent='Zápis se nepodařilo uložit do zařízení. '+error.message;return;}
- if(JSON.stringify(readDraft(draft))===savedDraft)writeDraft(draft,null);
+ clearSubmittedDraft(draft,f);
  if(activePeriod===part&&$('date').value===selectedDay)navigate('entry',followsToday?undefined:selectedDay,null,'replace');
  refreshStatus();showToast(morning?'Ranní zápis uložen.':'Večerní zápis uložen.');sync();
 };
@@ -534,7 +560,7 @@ $('entryForm').addEventListener('input',event=>{
  const field=event.target;
  if(!activePeriod||!field.name||field.disabled)return;
  const key=draftKey();
- writeDraft(key,{...readDraft(key),[field.name]:field.value});
+ saveDraftField(key,field.name,field.value);
 });
 function updatePeriodLabels(){
  const day=$('date').value,opts={weekday:'long',day:'numeric',month:'numeric'};
@@ -591,14 +617,19 @@ function refreshWheels(){document.querySelectorAll('.time-wheel').forEach(w=>w.r
 initWheels();$('formPrivacy').onclick=()=>$('privacySettings').click();
 $('homeLink').onclick=event=>{event.preventDefault();navigate('entry');};
 renderDashboard();
-const restoredRoute=restoreRoute(history.state?.mindtrack);
-if(!restoredRoute)navigate('entry',undefined,null,'replace');
 const reminderController=new MindTrackReminders(cloud,()=>state.ownerId,id=>{state.ownerId=id;});
 function openNotification(period,day){if(!['morning','evening'].includes(period))return;if(!C.validDate(day)||day>C.today()||day<'2020-01-02')day=C.today();navigate('entry',day,period);}
-const deepLink=new URLSearchParams(location.search);if(!restoredRoute)openNotification(deepLink.get('checkin'),deepLink.get('day'));
+function openDiary(){
+ const restoredRoute=restoreRoute(history.state?.mindtrack);
+ if(!restoredRoute)navigate('entry',undefined,null,'replace');
+ const deepLink=new URLSearchParams(location.search);
+ if(!restoredRoute)openNotification(deepLink.get('checkin'),deepLink.get('day'));
+ if(hasPending()||state.ownerId||cloud.hasSavedSession)restoreCloud();
+ initExtras();
+}
+if(window.mindtrackAccount.visible)window.mindtrackAccount.visible.then(openDiary);
+else openDiary();
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='mindtrack-open')openNotification(e.data.period,e.data.day);});
-if(hasPending()||state.ownerId||cloud.hasSavedSession)restoreCloud();
-initExtras();
 if('serviceWorker'in navigator)(async()=>{
  try{const reg=await navigator.serviceWorker.register('./sw.js');const offer=()=>{$('updateNotice').hidden=false;$('applyUpdate').onclick=()=>{if(reg.waiting){reg.waiting.postMessage({type:'activate-update'});}else location.reload();};};if(reg.waiting)offer();reg.addEventListener('updatefound',()=>{const w=reg.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offer();});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!$('updateNotice').hidden)location.reload();});await reg.update();}catch{}
 })();

@@ -79,6 +79,16 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert.ok(!w.document.querySelector('[data-calendar="2020-01-02"]').disabled);
   get('historyMonth').value='2019-12';w.renderCalendar();
   assert.equal(get('calendar').children.length,0);
+  // Keep the queued delete even if the participant starts the same day again offline.
+  await flush();
+  cloud.identify=cloud.upload=async()=>{throw Error('offline');};
+  await w.changeState(()=>w.putParts(entry,['evening'],undefined,{...entry,remoteId:'old-server-row'}));
+  await w.deleteDays(yesterday);
+  await flush();
+  await w.changeState(()=>w.putParts({...entry,mood:2},['evening']));
+  assert.ok(state().deleted.includes(yesterday));
+  assert.equal(state().deletionIds[yesterday],'old-server-row');
+  assert.equal(state().entries.find(e=>e.date===yesterday).remoteId,null);
   await flush();
   w.close();
   console.log('Diary lifecycle: passed');

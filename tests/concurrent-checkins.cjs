@@ -62,6 +62,14 @@ function tab() {
   assert.equal(state().entries.length,4);
   assert.ok(state().entries.some(e=>e.date==='2026-03-05'));
   assert.ok(state().entries.every(e=>!e.dirty));
+  // Saving an independent correction must leave the other tab's unfinished minutes intact.
+  for(const tab of [a,b]){tab.w.home('2026-03-03');tab.get('eveningChoice').click();}
+  b.get('socialMWheel').move(1);
+  a.w.document.querySelector('input[name=mood][value="5"]').click();
+  await a.get('entryForm').onsubmit({target:a.get('entryForm'),preventDefault(){}});
+  b.w.openForm('evening');
+  assert.equal(b.get('socialM').value,'1');
+  await tick();
   a.w.close();b.w.close();
   console.log('Concurrent check-ins: passed (two offline tabs, different dates, both halves, reconnect)');
 })().catch(error=>{console.error(error);process.exit(1);});
