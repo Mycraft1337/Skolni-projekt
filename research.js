@@ -63,34 +63,48 @@
    body.append(tr);
   }
  }
- function header(labels){
-  return labels.map(value=>({value,fontWeight:'bold',backgroundColor:'#423485',color:'#ffffff'}));
+ function addSheet(workbook,name,columns){
+  const sheet=workbook.addWorksheet(name,{views:[{state:'frozen',ySplit:1}]});
+  sheet.columns=columns.map(([label,width])=>({header:label,width}));
+  sheet.getRow(1).eachCell(cell=>{
+   cell.font={bold:true,color:{argb:'FFFFFFFF'}};
+   cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF423485'}};
+  });
+  return sheet;
  }
- function responseCell(row,key){
+ function responseValue(row,key){
   const value=row[key];
   if(value==null)return null;
-  if(key==='user_id')return {value:value===ownerId?'admin':value};
-  if(key==='day')return {value:new Date(value+'T00:00:00Z'),type:Date,format:'dd.mm.yyyy'};
-  if(key.endsWith('_at'))return {value:new Date(value),type:Date,format:'dd.mm.yyyy hh:mm:ss'};
-  if(key==='before_bed')return {value:value?'Ano':'Ne'};
-  return {value:Number(value),type:Number};
+  if(key==='user_id')return value===ownerId?'admin':value;
+  if(key==='day')return new Date(value+'T00:00:00Z');
+  if(key.endsWith('_at'))return new Date(value);
+  if(key==='before_bed')return value?'Ano':'Ne';
+  return Number(value);
  }
  async function exportWorkbook(){
   const request=generation,button=$('researchExport');
   if(!authorId||$('researchContent').hidden||button.disabled)return;
   button.disabled=true;
   try{
-   const {data,period}=overview();
-   const ordered=[...rows.filter(r=>r.user_id===ownerId),...rows.filter(r=>r.user_id!==ownerId)];
-   const summary=[header(overviewHeaders),...data.map(row=>row.map(value=>({value})))];
-   const responses=[header(responseColumns.map(column=>column[1])),
-    ...ordered.map(row=>responseColumns.map(([key])=>responseCell(row,key)))];
-   const blob=await writeXlsxFile([summary,responses],{
-    sheets:['Přehled – '+period+' dní','Všechny odpovědi'],
-    columns:[[40,20,20,20].map(width=>({width})),responseColumns.map(column=>({width:column[2]}))],
-    stickyRowsCount:1
-   });
+   await import('./vendor/exceljs-4.4.0.min.js');
    if(request!==generation||!authorId)return;
+   const {data,period}=overview();
+   const workbook=new window.ExcelJS.Workbook();
+   const summary=addSheet(workbook,'Přehled – '+period+' dní',overviewHeaders.map((label,i)=>[label,i===0?40:20]));
+   summary.addRows(data);
+   const responses=addSheet(workbook,'Všechny odpovědi',responseColumns.map(([,label,width])=>[label,width]));
+   const ordered=[...rows.filter(r=>r.user_id===ownerId),...rows.filter(r=>r.user_id!==ownerId)];
+   for(const row of ordered){
+    const added=responses.addRow(responseColumns.map(([key])=>responseValue(row,key)));
+    responseColumns.forEach(([key],i)=>{
+     if(row[key]==null)return;
+     if(key==='day')added.getCell(i+1).numFmt='dd.mm.yyyy';
+     if(key.endsWith('_at'))added.getCell(i+1).numFmt='dd.mm.yyyy hh:mm:ss';
+    });
+   }
+   const bytes=await workbook.xlsx.writeBuffer();
+   if(request!==generation||!authorId)return;
+   const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
    const url=URL.createObjectURL(blob),link=document.createElement('a');
    link.href=url;link.download='mindtrack-vyzkum.xlsx';link.click();
    setTimeout(()=>URL.revokeObjectURL(url),1000);
