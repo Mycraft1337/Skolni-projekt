@@ -2,8 +2,10 @@
 (function(root) {
   const AUTH_STORAGE_KEY='mindtrack.auth.v3';
   class MindTrackCloud {
-    constructor(config, factory) { this.config=config; this.factory=factory; this.client=null; this.userId=null; }
-    get hasSavedSession() { return Boolean(root.localStorage.getItem(AUTH_STORAGE_KEY)); }
+    constructor(config, factory) { this.config=config; this.factory=factory; this.client=null; this.userId=null;
+      const generation=root.localStorage?.getItem('mindtrack.auth.generation');
+      this.storageKey=generation ? AUTH_STORAGE_KEY+'.'+generation : AUTH_STORAGE_KEY; }
+    get hasSavedSession() { return Boolean(root.localStorage.getItem(this.storageKey)); }
     async clientReady() {
       if (!this.config.enabled) throw Error('Sdílení čeká na dokončení nastavení Supabase. Záznamy zatím zůstávají v tomto prohlížeči.');
       if (!this.client) {
@@ -11,7 +13,7 @@
           this.factory=root.supabase.createClient;
         }
         this.client=this.factory(this.config.url,this.config.publishableKey,{
-          auth:{persistSession:true,autoRefreshToken:true,storageKey:AUTH_STORAGE_KEY},
+          auth:{persistSession:true,autoRefreshToken:true,storageKey:this.storageKey},
           global:{fetch:(input, options)=>{
             // A queued request from an old tab must never use a newly signed-in account.
             const expected=root.mindtrackAccount?.userId;
@@ -27,6 +29,20 @@
         });
       }
       return this.client;
+    }
+    signOutDevice() {
+      const storage=root.localStorage;
+      const previous=storage.getItem(this.storageKey);
+      storage.setItem('mindtrack.auth.generation',crypto.randomUUID());
+      storage.removeItem(this.storageKey);
+      storage.removeItem(this.storageKey+'-code-verifier');
+      // Revoke this device's session online when possible. The new storage
+      // generation immediately isolates late refreshes from older tabs.
+      let session;
+      try {session=JSON.parse(previous);} catch {return;}
+      if(session?.access_token)root.fetch(this.config.url+'/auth/v1/logout?scope=local',{
+        method:'POST',keepalive:true,headers:{apikey:this.config.publishableKey,Authorization:'Bearer '+session.access_token}
+      }).catch(()=>{});
     }
     async identify(expectedId) {
       if(this.identifying)await this.identifying;
@@ -47,19 +63,44 @@
       if(current.error) throw current.error;
       if(!current.data) {const r=await this.client.from('mindtrack_participants').insert({user_id:this.userId,consent_version:'2026-11-v3-auto-notice'});if(r.error)throw r.error;}
     }
-    async upload(entries, deleted) {
+    async upload(entries, deleted, deletionIds={}) {
       // Tombstones remain locally until the entire operation succeeds; retries are idempotent.
-      for(const day of deleted) {const r=await this.client.from('mindtrack_entries').delete().eq('user_id',this.userId).eq('day',day);if(r.error)throw r.error;}
+      for(const day of deleted){
+        let remove=this.client.from('mindtrack_entries').delete().eq('user_id',this.userId).eq('day',day);
+        const id=deletionIds[day];
+        if(id&&id!=='legacy')remove=remove.eq('entry_id',id);
+        const {error}=await remove;
+        if(error)throw error;
+      }
       const core=root.MindTrackCore, saved=[];
+      let enrolled=false;
       for(const entry of entries){
         const parts=entry.changedParts||core.presentParts(entry);
-        // Postgres uses the supplied row on INSERT, even with partial-update flags.
         const record=core.row(core.copyParts({},entry,parts),this.userId);
-        const result=await this.client.rpc('mindtrack_save_entry',{p_record:record,p_parts:parts});
+        const identity=core.remoteIdentity(entry);
+        let result;
+        if(identity){
+          const patch={};
+          for(const field of entry.changedFields||core.answerFields(parts)){
+            const column=core.answerColumns[field];
+            patch[column]=record[column];
+          }
+          for(const part of parts)patch[part+'_recorded_at']=record[part+'_recorded_at'];
+          let update=this.client.from('mindtrack_entries').update(patch).eq('user_id',this.userId).eq('day',entry.date);
+          if(identity!=='legacy')update=update.eq('entry_id',identity);
+          result=await update.select('*').maybeSingle();
+          if(!result.error&&!result.data){
+            saved.push({date:entry.date,deletedRemotely:true});
+            continue;
+          }
+        }else{
+          if(!enrolled){await this.enroll();enrolled=true;}
+          result=await this.client.rpc('mindtrack_save_entry',{p_record:record,p_parts:parts});
+        }
         if(result.error)throw result.error;
         const row=Array.isArray(result.data)?result.data[0]:result.data;
         if(!row?.day)throw Error('Server nevrátil potvrzení zápisu.');
-        saved.push(core.fromRow(row));
+        saved.push({...core.fromRow(row),remoteId:row.entry_id||'legacy'});
       }
       return saved;
     }
@@ -71,7 +112,7 @@
         if (error) throw error;
         for (const row of data) {
           if (versions) versions[row.day] = row.updated_at;
-          rows.push(root.MindTrackCore.fromRow(row));
+          rows.push({...root.MindTrackCore.fromRow(row),remoteId:row.entry_id||'legacy'});
         }
         if (data.length < 500) return rows;
       }

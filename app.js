@@ -85,13 +85,27 @@ function entrySyncLabel(e,part){
  return 'Odesláno';
 }
 function refreshStatus(){renderDashboard();renderHistory();if(C.validDate($('date').value))updateChoices();}
-function queueDelete(day){state.deleted=[...new Set([...state.deleted,day])];state.deletionVersions=state.deletionVersions||{};state.deletionVersions[day]=crypto.randomUUID();}
+function queueDelete(day){
+ const entry=entries.find(item=>item.date===day);
+ const identity=C.remoteIdentity(entry);
+ if(entry&&!identity&&!entry.dirty&&C.presentParts(entry).every(part=>entry.localParts?.includes(part)))return;
+ state.deleted=[...new Set([...state.deleted,day])];
+ state.deletionVersions=state.deletionVersions||{};
+ state.deletionVersions[day]=crypto.randomUUID();
+ state.deletionIds=state.deletionIds||{};
+ state.deletionIds[day]=identity;
+}
 function hasPending(){return entries.some(e=>e.dirty)||state.deleted.length>0;}
 
-function overlayLocal(remote, local, pending){
+function overlayLocal(remote, local, fields){
  const privateParts=local.localParts||[];
- const result=C.copyParts(remote||{},local,[...privateParts,...pending]);
- return {...result,dirty:pending.length>0,changedParts:pending,localParts:privateParts};
+ const pending=C.pendingParts(local).filter(part=>C.answerFields([part]).some(k=>fields.includes(k)));
+ const result=C.copyParts(remote||{},local,privateParts);
+ for(const key of fields)result[key]=local[key];
+ for(const part of pending)result[part+'RecordedAt']=local[part+'RecordedAt'];
+ result.schemaVersion=result.bedMinutes!=null?2:4;
+ return {...result,remoteId:C.remoteIdentity(remote)||C.remoteIdentity(local),dirty:pending.length>0,
+   changedFields:fields,changedParts:pending,localParts:privateParts};
 }
 
 async function uploadPending(){
@@ -101,19 +115,31 @@ async function uploadPending(){
  if(!batch.length&&!deleted.length)return;
  status('Odesílám změny…');
  await cloud.identify(state.ownerId);
- await cloud.enroll();
- const saved=await cloud.upload(batch,deleted)||[];
+ const saved=await cloud.upload(batch,deleted,state.deletionIds)||[];
  await changeState(()=>{
   state.ownerId=cloud.userId;
   for(const sent of batch){
    const index=entries.findIndex(e=>e.date===sent.date);
    if(index<0)continue;
-   const current=entries[index], sentParts=C.pendingParts(sent);
-   const stillPending=C.pendingParts(current).filter(part=>!sentParts.includes(part)||
-    JSON.stringify(C.copyParts({},current,[part]))!==JSON.stringify(C.copyParts({},sent,[part])));
-   entries[index]=overlayLocal(saved.find(e=>e.date===sent.date)||sent,current,stillPending);
+   const current=entries[index],reply=saved.find(e=>e.date===sent.date);
+   if(reply?.deletedRemotely){
+    if(C.remoteIdentity(current)!==C.remoteIdentity(sent))continue;
+    if(current.localParts?.length){
+     entries[index]={...C.copyParts({},current,current.localParts),remoteId:null,localParts:current.localParts};
+    }else entries.splice(index,1);
+    $('syncConflict').hidden=false;
+    continue;
+   }
+   const sentFields=C.pendingFields(sent);
+   const stillPending=C.pendingFields(current).filter(field=>!sentFields.includes(field)||current[field]!==sent[field]);
+   entries[index]=overlayLocal(reply||sent,current,stillPending);
   }
-  state.deleted=state.deleted.filter(day=>!deleted.includes(day)||state.deletionVersions?.[day]!==versions[day]);
+  for(const day of deleted){
+   if(state.deletionVersions?.[day]!==versions[day])continue;
+   state.deleted=state.deleted.filter(value=>value!==day);
+   if(state.deletionIds)delete state.deletionIds[day];
+   if(state.deletionVersions)delete state.deletionVersions[day];
+  }
  });
  status('Změny byly odeslány.');
 }
@@ -136,8 +162,8 @@ async function sync(){
 function mergeHistory(remote) {
  const history=new Map(remote.map(e=>[e.date,e]));
  for(const entry of entries){
-  if(entry.keepIfMissing&&!history.has(entry.date))entry.localParts=C.presentParts(entry);
-  if(entry.dirty||entry.localParts?.length)history.set(entry.date,overlayLocal(history.get(entry.date),entry,C.pendingParts(entry)));
+  if(entry.keepIfMissing&&!history.has(entry.date)){entry.localParts=C.presentParts(entry);entry.remoteId=null;}
+  if(entry.dirty||entry.localParts?.length)history.set(entry.date,overlayLocal(history.get(entry.date),entry,C.pendingFields(entry)));
  }
  for(const day of [...state.deleted,...(state.hiddenDates||[])])history.delete(day);
  entries=[...history.values()];state.ownerId=cloud.userId;
@@ -161,6 +187,7 @@ async function restoreCloud(){
 }
 function available(){if(busy){showToast('Počkej na dokončení odesílání.');return false;}return true;}
 function showView(name){document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(name==='dashboard')renderDashboard();if(name==='history')renderHistory();window.scrollTo(0,0);}
+let formBase=null;
 let activePeriod=null, followsToday=true, displayedToday=C.today();
 const DRAFT_KEY='mindtrack.drafts.v4.'+window.mindtrackAccount.userId;
 try{if(!localStorage.getItem(DRAFT_KEY)&&sessionStorage.getItem(DRAFT_KEY))localStorage.setItem(DRAFT_KEY,sessionStorage.getItem(DRAFT_KEY));}catch{}
@@ -182,6 +209,32 @@ function home(day, follow=day===undefined){
  $('date').max=C.today();$('date').value=day??C.today();
  updateChoices();
 }
+function navigate(view,day,period,mode='push'){
+ if(!available())return;
+ if(view==='entry'){
+  home(day);
+  if(period){
+   openForm(period);
+   const form=$('entryForm');
+   form.focus({preventScroll:true});
+   form.scrollIntoView?.({block:'start'});
+  }
+ }else showView(view);
+ const route={user:window.mindtrackAccount.userId,view,day:day??null,period:period??null};
+ const previous=history.state?.mindtrack;
+ if(mode==='restore'||(mode==='push'&&JSON.stringify(previous)===JSON.stringify(route)))return;
+ history[mode==='replace'?'replaceState':'pushState']({mindtrack:route},'');
+}
+function restoreRoute(route){
+ if(route?.user!==window.mindtrackAccount.userId)return false;
+ if(!['entry','dashboard','history'].includes(route.view))return false;
+ navigate(route.view,route.day??undefined,route.period,'restore');
+ return true;
+}
+window.addEventListener('popstate',event=>{
+ if(!restoreRoute(event.state?.mindtrack))navigate('entry',undefined,null,'replace');
+});
+
 function updateDay(){
  const today=C.today();
  if(today===displayedToday)return;
@@ -215,6 +268,7 @@ function openForm(period){
  activePeriod=period;
  const key=period==='morning'?C.shiftDay($('date').value,-1):$('date').value;
  const entry=entries.find(e=>e.date===key);
+ formBase=entry?{...entry}:null;
  $('entryForm').reset();$('entryForm').hidden=false;$('formMessage').textContent='';
  for(const [selector,enabled] of [['.day-block',period==='evening'],['.night-block',period==='morning']]){
    const block=document.querySelector(selector);block.hidden=!enabled;
@@ -235,8 +289,7 @@ function entryRow(e){return `<div class="entry-row"><div>${esc(formatDate(e.date
 function renderHistory(){renderCalendar();$('historyCount').textContent=entries.length+' záznamů';$('historyEntries').innerHTML=entries.map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
 function wireRows(){
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{
-  home(b.dataset.period==='morning'?C.shiftDay(b.dataset.edit,1):b.dataset.edit);
-  openForm(b.dataset.period);
+  navigate('entry',b.dataset.period==='morning'?C.shiftDay(b.dataset.edit,1):b.dataset.edit,b.dataset.period);
  });
  document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>deleteDays(b.dataset.delete));
 }
@@ -262,12 +315,17 @@ async function deleteDays(day){
   refreshStatus();sync();
  }catch(error){showToast(error.message);}
 }
-function putParts(record,parts){
+function putParts(record,parts,fields=C.answerFields(parts),base=null){
  const old=entries.find(e=>e.date===record.date);
  const changedParts=[...new Set([...(old?C.pendingParts(old):[]),...parts])];
+ const changedFields=[...new Set([...(old?C.pendingFields(old):[]),...fields])];
  const localParts=(old?.keepIfMissing?C.presentParts(old):(old?.localParts||[])).filter(part=>!parts.includes(part));
+ const updated={...(old||base),date:record.date};
+ for(const field of fields)updated[field]=record[field];
+ for(const part of parts)updated[part+'RecordedAt']=record[part+'RecordedAt'];
+ updated.schemaVersion=updated.bedMinutes!=null?2:4;
  entries=entries.filter(e=>e.date!==record.date);
- entries.push({...C.copyParts(old||{},record,parts),dirty:true,changedParts,localParts});
+ entries.push({...C.clean(updated),remoteId:C.remoteIdentity(base)||C.remoteIdentity(old),dirty:true,changedFields,changedParts,localParts});
  state.deleted=state.deleted.filter(day=>day!==record.date);
  state.hiddenDates=state.hiddenDates?.filter(day=>day!==record.date);
 }
@@ -338,14 +396,15 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.2.2';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
-document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>b.dataset.view==='entry'?home():showView(b.dataset.view));
-$('topAdd').onclick=()=>home();$('historyAdd').onclick=()=>home();$('viewHistory').onclick=()=>showView('history');$('cancelEntry').onclick=()=>home(followsToday?C.today():$('date').value,followsToday);
-$('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}home($('date').value);};
+$('appVersion').textContent='v6.3.0';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
+$('topAdd').onclick=$('historyAdd').onclick=()=>navigate('entry');$('viewHistory').onclick=()=>navigate('history');$('cancelEntry').onclick=()=>navigate('entry',followsToday?undefined:$('date').value,null,'replace');
+$('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}navigate('entry',$('date').value);};
 for(const period of ['morning','evening']){
  $(period+'Choice').onclick=()=>{
+  updateDay();
   if(followsToday&&activePeriod&&$('date').value!==C.today())$('date').value=C.today();
-  openForm(period);
+  navigate('entry',followsToday&&$('date').value===C.today()?undefined:$('date').value,period);
  };
 }
 $('entryForm').onsubmit=async e=>{
@@ -361,10 +420,17 @@ $('entryForm').onsubmit=async e=>{
  const part=activePeriod, draft=draftKey(), selectedDay=$('date').value;
  const savedDraft=JSON.stringify(readDraft(draft));
  record[part+'RecordedAt']=new Date().toISOString();
- try{await changeState(()=>putParts(record,[part]));}
+ const base=formBase;
+ const hasSavedPart=morning?C.hasMorning(base):C.hasEvening(base);
+ const fields=C.answerFields([part]).filter(key=>{
+  if(!hasSavedPart||base.localParts?.includes(part))return true;
+  if(key==='sleepHours')return Math.round(base[key]*60)!==Math.round(record[key]*60);
+  return (base[key]??null)!==(record[key]??null);
+ });
+ try{if(fields.length)await changeState(()=>putParts(record,[part],fields,base));}
  catch(error){$('formMessage').textContent='Zápis se nepodařilo uložit do zařízení. '+error.message;return;}
  if(JSON.stringify(readDraft(draft))===savedDraft)writeDraft(draft,null);
- if(activePeriod===part&&$('date').value===selectedDay)home(followsToday?C.today():selectedDay,followsToday);
+ if(activePeriod===part&&$('date').value===selectedDay)navigate('entry',followsToday?undefined:selectedDay,null,'replace');
  refreshStatus();showToast(morning?'Ranní zápis uložen.':'Večerní zápis uložen.');sync();
 };
 $('exportCsv').onclick=()=>downloadBlob(C.csv(entries),'mindtrack-v4.csv','text/csv;charset=utf-8');
@@ -403,7 +469,7 @@ $('withdrawSharing').onclick=async()=>{
    persistState();
    await cloud.withdraw(versions);
    state.deleted=[];
-   for(const entry of entries){entry.localParts=C.presentParts(entry);delete entry.keepIfMissing;}
+   for(const entry of entries){entry.localParts=C.presentParts(entry);entry.remoteId=null;delete entry.keepIfMissing;}
   }));
   status('Odeslané záznamy byly smazány.');showToast('Odeslané záznamy byly smazány.');refreshStatus();
  }catch(error){$('cloudError').textContent='Smazání se nepodařilo dokončit. '+error.message;}
@@ -431,11 +497,13 @@ function initWheels(){document.querySelectorAll('.time-wheel').forEach(w=>{const
  });document.querySelectorAll('[data-wheel]').forEach(b=>b.onclick=()=>$(b.dataset.wheel+'Wheel').move(Number(b.dataset.step)));}
 function refreshWheels(){document.querySelectorAll('.time-wheel').forEach(w=>w.refresh());}
 initWheels();$('formPrivacy').onclick=()=>$('privacySettings').click();
-$('homeLink').onclick=event=>{event.preventDefault();home();};
-renderDashboard();home();
+$('homeLink').onclick=event=>{event.preventDefault();navigate('entry');};
+renderDashboard();
+const restoredRoute=restoreRoute(history.state?.mindtrack);
+if(!restoredRoute)navigate('entry',undefined,null,'replace');
 const reminderController=new MindTrackReminders(cloud,()=>state.ownerId,id=>{state.ownerId=id;});
-function openNotification(period,day){if(!['morning','evening'].includes(period))return;if(!C.validDate(day)||day>C.today()||day<'2020-01-02')day=C.today();home(day);openForm(period);}
-const deepLink=new URLSearchParams(location.search);openNotification(deepLink.get('checkin'),deepLink.get('day'));
+function openNotification(period,day){if(!['morning','evening'].includes(period))return;if(!C.validDate(day)||day>C.today()||day<'2020-01-02')day=C.today();navigate('entry',day,period);}
+const deepLink=new URLSearchParams(location.search);if(!restoredRoute)openNotification(deepLink.get('checkin'),deepLink.get('day'));
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='mindtrack-open')openNotification(e.data.period,e.data.day);});
 if(hasPending()||state.ownerId||cloud.hasSavedSession)restoreCloud();
 initExtras();

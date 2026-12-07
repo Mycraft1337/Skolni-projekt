@@ -36,6 +36,23 @@
     morning: ['sleepHours','sleepQuality','beforeBed','bedMinutes','morningRecordedAt','morningReceivedAt'],
     evening: ['socialMinutes','mood','eveningRecordedAt','eveningReceivedAt']
   };
+  const answerColumns = {
+    sleepHours:'sleep_hours', sleepQuality:'sleep_quality', beforeBed:'before_bed', bedMinutes:'bed_minutes',
+    socialMinutes:'social_minutes', mood:'mood'
+  };
+  function answerFields(parts) {
+    return parts.flatMap(part=>partFields[part].filter(key=>key in answerColumns));
+  }
+  function pendingFields(entry) {
+    return entry.dirty ? (entry.changedFields || answerFields(pendingParts(entry))) : [];
+  }
+  function remoteIdentity(entry) {
+    if (!entry) return null;
+    if (entry.remoteId !== undefined) return entry.remoteId;
+    // Previously cached rows carry server receipt times but no row UUID.
+    return (entry.morningReceivedAt || entry.eveningReceivedAt) &&
+      !presentParts(entry).every(part=>entry.localParts?.includes(part)) ? 'legacy' : null;
+  }
   function presentParts(entry) {
     return Object.keys(partFields).filter(part => part==='morning' ? hasMorning(entry) : hasEvening(entry));
   }
@@ -63,6 +80,6 @@
     if(new Set(data.entries.map(e=>e.date)).size!==data.entries.length) throw Error('Záloha obsahuje opakované datum.');
     return data.entries.map(clean);
   }
-  const api={today,shiftDay,hasMorning,hasEvening,dateISO,yesterday,validDate,validate,clean,presentParts,pendingParts,copyParts,row,fromRow,csv,parseBackup};
+  const api={today,shiftDay,hasMorning,hasEvening,dateISO,yesterday,validDate,validate,clean,presentParts,pendingParts,copyParts,answerColumns,answerFields,pendingFields,remoteIdentity,row,fromRow,csv,parseBackup};
   if (typeof module !== 'undefined' && module.exports) module.exports=api; else root.MindTrackCore=api;
 })(globalThis);

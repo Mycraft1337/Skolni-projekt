@@ -99,10 +99,10 @@
   }
 
   get('switchAccountMode').onclick = () => setMode(!signingUp);
-  get('logout').onclick = async () => {
-    const { error } = await client.auth.signOut({ scope: 'local' });
-    if (error) alert('Odhlášení se nezdařilo. Zkus to znovu.');
-  };
+  get('logout').onclick = () => { cloud.signOutDevice(); lock(); };
+  window.addEventListener('storage',event=>{
+    if(event.key==='mindtrack.auth.generation')lock();
+  });
 
   get('accountForm').onsubmit = async event => {
     event.preventDefault();

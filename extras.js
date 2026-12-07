@@ -7,7 +7,7 @@ function renderCalendar(){
   cells.push(`<button type="button" data-calendar="${day}" ${unavailable?'disabled':''}><strong>${n}</strong><span>Ráno ${C.hasMorning(morning)?'✓':'—'}</span><span>Večer ${C.hasEvening(evening)?'✓':'—'}</span></button>`);
  }
  $('calendar').innerHTML=['Po','Út','St','Čt','Pá','So','Ne'].map(d=>'<strong>'+d+'</strong>').join('')+cells.join('');
- document.querySelectorAll('[data-calendar]').forEach(b=>b.onclick=()=>home(b.dataset.calendar));
+ document.querySelectorAll('[data-calendar]').forEach(b=>b.onclick=()=>navigate('entry',b.dataset.calendar));
 }
 function initExtras(){
  $('historyMonth').min='2020-01';$('historyMonth').max=$('historyMonth').value=C.today().slice(0,7);$('historyMonth').onchange=renderCalendar;renderCalendar();

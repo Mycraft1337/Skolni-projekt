@@ -53,6 +53,7 @@
  client.auth.onAuthStateChange((_event,session)=>{
   if(authorId&&(!isAuthor(session)||session.user.id!==authorId))leave();
  });
+ window.addEventListener('storage',event=>{if(event.key==='mindtrack.auth.generation')leave();});
  window.addEventListener('pagehide',clear);
  window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
  const {data,error}=await client.auth.getSession();
