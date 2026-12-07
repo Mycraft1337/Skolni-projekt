@@ -181,8 +181,9 @@ nahradí předchozí odběr.
 
 ### Přehled autora
 
-`research.html` poskytuje počty úplných dvojic a chybějících částí za 7/14/30 dní a CSV všech
-odeslaných odpovědí s kódem účastníka. Nejde o nastavení délky studie; je to pouze filtr zobrazení.
+`research.html` zobrazuje počty úplných dvojic a chybějících částí za 7, 14 nebo 30 dní.
+Sešit Excel (.xlsx) obsahuje tento přehled a na druhém listu všechny odeslané odpovědi.
+První řádek přehledu patří účtu `admin`. Ostatní účastníky označuje jejich kód.
 Počty chybění začínají nejdříve dnem přihlášení k účasti. Přehled nevidí neodeslané místní odpovědi.
 
 ### Aktualizace a ověření

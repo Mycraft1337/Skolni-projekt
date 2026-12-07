@@ -4,7 +4,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
-async function boot(session) {
+async function boot(session, withAdminEntry = false) {
   const dom = new JSDOM(read('research.html'), {
     url: 'https://example.test/research.html', runScripts: 'outside-only', virtualConsole: new VirtualConsole()
   });
@@ -12,6 +12,7 @@ async function boot(session) {
   let onAuthChange;
   w.eval(read('core.js'));
   w.MindTrackCloud = class {
+    async identify() { return 'author-diary-id'; }
     async clientReady() {
       return {
         auth: {
@@ -25,7 +26,8 @@ async function boot(session) {
           const day = w.MindTrackCore.yesterday();
           const row = body.table === 'participants' ? { user_id: 'test', consent_at: w.MindTrackCore.today() + 'T09:00:00Z' } :
             { user_id: 'test', day, social_minutes: 60, mood: 3, sleep_hours: 8, sleep_quality: 4 };
-          return { data: { rows: [row] } };
+          const rows = withAdminEntry ? [row, {...row, user_id:'author-diary-id'}] : [row];
+          return { data: { rows } };
         } }
       };
     }
@@ -41,15 +43,20 @@ async function boot(session) {
     assert.equal(guest.calls.length, 0);
     guest.w.close();
   }
-  const author = await boot({ user: { id: 'author', is_anonymous: false, app_metadata: { mindtrack_author: true } } });
+  const session = { user: { id:'author', is_anonymous:false, app_metadata:{mindtrack_author:true} } };
+  const author = await boot(session);
   assert.equal(author.get('researchContent').hidden, false);
   assert.deepEqual(author.calls, ['participants', 'entries']);
-  assert.deepEqual(Array.from(author.get('researchRows').querySelectorAll('td'), cell => cell.textContent), ['test','1','0','0']);
+  assert.deepEqual(Array.from(author.get('researchRows').querySelectorAll('td'), cell => cell.textContent), ['admin','0','0','0','test','1','0','0']);
   await author.get('researchRefresh').onclick();
   assert.equal(author.calls.length, 4);
   author.signOut();
   assert.equal(author.get('authorPanel').hidden, true);
   assert.equal(author.get('researchRows').children.length, 0);
   author.w.close();
+  const enrolled = await boot(session,true);
+  assert.deepEqual(Array.from(enrolled.get('researchRows').querySelectorAll('td'),cell=>cell.textContent),
+    ['admin','1','0','0','test','1','0','0']);
+  enrolled.w.close();
   console.log('Research overview: passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

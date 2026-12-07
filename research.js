@@ -2,10 +2,10 @@
  const $=id=>document.getElementById(id),C=MindTrackCore;
  const cloud=new MindTrackCloud(window.MINDTRACK_CONFIG);
  const client=await cloud.clientReady();
- let rows=[],people=[],generation=0,authorId=null;
+ let rows=[],people=[],generation=0,authorId=null,ownerId=null;
 
  function clear(){
-  generation++; rows=[];people=[];authorId=null;
+  generation++; rows=[];people=[];authorId=null;ownerId=null;
   $('researchContent').hidden=true;$('authorPanel').hidden=true;
   $('researchRows').replaceChildren();$('researchSummary').textContent='';
  }
@@ -25,30 +25,93 @@
   }
   return all;
  }
+ const overviewHeaders=['Kód účastníka','Úplné dvojice','Chybí spánek','Chybí večer'];
+ const responseColumns=[
+  ['user_id','Kód účastníka',40],['day','Den zápisu',16],
+  ['social_minutes','Čas na sítích (min)',23],['mood','Nálada (1–5)',18],
+  ['sleep_minutes','Následující spánek (min)',29],['sleep_quality','Kvalita spánku (1–5)',24],
+  ['before_bed','Sítě před spaním',22],['bed_minutes','Starší zápis před spaním (min)',35],
+  ['morning_recorded_at','Ráno zapsáno (UTC)',25],['evening_recorded_at','Večer zapsáno (UTC)',25],
+  ['morning_received_at','Ráno přijato (UTC)',25],['evening_received_at','Večer přijato (UTC)',25]
+ ];
+ const pragueDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Prague',year:'numeric',month:'2-digit',day:'2-digit'});
+ function overview(){
+  const period=Number($('researchRange').value),end=C.yesterday(),start=C.shiftDay(end,1-period);
+  const index=new Map(rows.map(row=>[row.user_id+':'+row.day,row]));
+  const admin=people.find(person=>person.user_id===ownerId);
+  const ordered=[admin||{user_id:ownerId},...people.filter(person=>person.user_id!==ownerId)];
+  const data=ordered.map(person=>{
+   const joined=person.consent_at?pragueDate.format(new Date(person.consent_at)):null;
+   let complete=0,missingMorning=0,missingEvening=0;
+   for(let day=start;day<=end;day=C.shiftDay(day,1)){
+    const row=index.get(person.user_id+':'+day);
+    const morning=row?.sleep_hours!=null,evening=row?.social_minutes!=null;
+    if(morning&&evening)complete++;
+    if(joined&&day>=joined){if(!morning)missingMorning++;if(!evening)missingEvening++;}
+   }
+   return [person.user_id===ownerId?'admin':person.user_id,complete,missingMorning,missingEvening];
+  });
+  return {data,start,end,period};
+ }
  function render(){
-  const n=Number($('researchRange').value),end=C.yesterday(),start=C.shiftDay(end,1-n);
-  $('researchSummary').textContent=people.length+' účastníků · '+rows.length+' řádků celkem · období '+start+' až '+end;
-  const index=new Map(rows.map(r=>[r.user_id+':'+r.day,r]));$('researchRows').replaceChildren();
-  for(const p of people){let complete=0,missingMorning=0,missingEvening=0;const joined=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Prague',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(p.consent_at));
-   for(let d=start;d<=end;d=C.shiftDay(d,1)){const r=index.get(p.user_id+':'+d);const m=r?.sleep_hours!=null,e=r?.social_minutes!=null;if(m&&e)complete++;if(d>=joined){if(!m)missingMorning++;if(!e)missingEvening++;}}
-   const tr=document.createElement('tr');for(const v of [p.user_id,complete,missingMorning,missingEvening]){const td=document.createElement('td');td.textContent=v;tr.append(td);}$('researchRows').append(tr);
+  const {data,start,end}=overview();
+  $('researchSummary').textContent='Počet zapojených účastníků: '+people.length+' · počet zápisů: '+rows.length+' · období '+start+' až '+end;
+  const body=$('researchRows');body.replaceChildren();
+  for(const values of data){
+   const tr=document.createElement('tr');
+   for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}
+   body.append(tr);
   }
+ }
+ function header(labels){
+  return labels.map(value=>({value,fontWeight:'bold',backgroundColor:'#423485',color:'#ffffff'}));
+ }
+ function responseCell(row,key){
+  const value=row[key];
+  if(value==null)return null;
+  if(key==='user_id')return {value:value===ownerId?'admin':value};
+  if(key==='day')return {value:new Date(value+'T00:00:00Z'),type:Date,format:'dd.mm.yyyy'};
+  if(key.endsWith('_at'))return {value:new Date(value),type:Date,format:'dd.mm.yyyy hh:mm:ss'};
+  if(key==='before_bed')return {value:value?'Ano':'Ne'};
+  return {value:Number(value),type:Number};
+ }
+ async function exportWorkbook(){
+  const request=generation,button=$('researchExport');
+  if(!authorId||$('researchContent').hidden||button.disabled)return;
+  button.disabled=true;
+  try{
+   const {data,period}=overview();
+   const ordered=[...rows.filter(r=>r.user_id===ownerId),...rows.filter(r=>r.user_id!==ownerId)];
+   const summary=[header(overviewHeaders),...data.map(row=>row.map(value=>({value})))];
+   const responses=[header(responseColumns.map(column=>column[1])),
+    ...ordered.map(row=>responseColumns.map(([key])=>responseCell(row,key)))];
+   const blob=await writeXlsxFile([summary,responses],{
+    sheets:['Přehled – '+period+' dní','Všechny odpovědi'],
+    columns:[[40,20,20,20].map(width=>({width})),responseColumns.map(column=>({width:column[2]}))],
+    stickyRowsCount:1
+   });
+   if(request!==generation||!authorId)return;
+   const url=URL.createObjectURL(blob),link=document.createElement('a');
+   link.href=url;link.download='mindtrack-vyzkum.xlsx';link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch{if(request===generation)$('researchStatus').textContent='Excel se nepodařilo vytvořit. Zkus stažení znovu.';}
+  finally{button.disabled=false;}
  }
  async function load(){
   const request=++generation;
   $('researchStatus').textContent='Načítám…';$('researchContent').hidden=true;
   $('researchRefresh').disabled=true;
   try{
-   const result=await Promise.all([pages('participants',request),pages('entries',request)]);
+   const result=await Promise.all([pages('participants',request),pages('entries',request),cloud.identify()]);
    if(request!==generation)return;
-   [people,rows]=result;render();$('researchContent').hidden=false;
+   [people,rows,ownerId]=result;render();$('researchContent').hidden=false;
    $('researchStatus').textContent='Načteno '+new Date().toLocaleString('cs-CZ');
   }catch(error){if(request===generation)$('researchStatus').textContent=error.message;}
   finally{if(request===generation)$('researchRefresh').disabled=false;}
  }
  $('researchRange').onchange=render;
  $('researchRefresh').onclick=load;
- $('researchExport').onclick=()=>{const fields=['user_id','day','social_minutes','mood','sleep_minutes','sleep_quality','before_bed','bed_minutes','morning_recorded_at','evening_recorded_at','morning_received_at','evening_received_at'];const csv='\uFEFF'+[fields.join(';'),...rows.map(r=>fields.map(k=>'"'+String(r[k]??'').replace(/"/g,'""')+'"').join(';'))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='mindtrack-vyzkum.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ $('researchExport').onclick=exportWorkbook;
  const isAuthor=session=>session?.user?.is_anonymous===false && session.user.app_metadata?.mindtrack_author===true;
  client.auth.onAuthStateChange((_event,session)=>{
   if(authorId&&(!isAuthor(session)||session.user.id!==authorId))leave();
