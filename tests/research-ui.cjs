@@ -48,6 +48,17 @@ async function boot(session, withAdminEntry = false) {
   assert.equal(author.get('researchContent').hidden, false);
   assert.deepEqual(author.calls, ['participants', 'entries']);
   assert.deepEqual(Array.from(author.get('researchRows').querySelectorAll('td'), cell => cell.textContent), ['admin','0','0','0','test','1','0','0']);
+  // The study export uses diary dates, including partial check-ins and a genuine zero.
+  const day=n=>author.w.MindTrackCore.shiftDay('2024-02-26',n);
+  const diary=[0,1,3,4,5,6,7,8,9,10,11].reverse().map(n=>({
+    day:day(n),social_minutes:n%2?0:null,sleep_hours:n%2?null:7
+  }));
+  diary.push({day:day(2),social_minutes:null,sleep_hours:null});
+  const first=author.w.firstStudyWeek(diary);
+  assert.deepEqual(Array.from(first.days,r=>r.day),[3,4,5,6,7,8,9].map(day));
+  const pending=author.w.firstStudyWeek(diary.filter(r=>r.day<=day(6)));
+  assert.equal(pending.days.length,0);
+  assert.equal(pending.longest,4);
   await author.get('researchRefresh').onclick();
   assert.equal(author.calls.length, 4);
   author.signOut();

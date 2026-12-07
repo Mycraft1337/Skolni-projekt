@@ -182,7 +182,7 @@ nahradí předchozí odběr.
 ### Přehled autora
 
 `research.html` zobrazuje počty úplných dvojic a chybějících částí za 7, 14 nebo 30 dní.
-Sešit Excel (.xlsx) obsahuje tento přehled a na druhém listu všechny odeslané odpovědi.
+Úplný export do Excelu obsahuje tento přehled a všechny odeslané odpovědi. Studijní export vybírá pro každého účastníka prvních sedm po sobě jdoucích dat zápisu s ranní nebo večerní odpovědí. Účastník bez celé řady má v přehledu studie uvedenou délku dosud nejdelší řady.
 První řádek přehledu patří účtu `admin`. Ostatní účastníky označuje jejich kód.
 Počty chybění začínají nejdříve dnem přihlášení k účasti. Přehled nevidí neodeslané místní odpovědi.
 

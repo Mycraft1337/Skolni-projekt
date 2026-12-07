@@ -1,3 +1,16 @@
+function firstStudyWeek(entries){
+ const dated=entries.filter(row=>row.social_minutes!=null||row.sleep_hours!=null)
+   .sort((a,b)=>a.day.localeCompare(b.day));
+ let run=[],longest=0;
+ for(const row of dated){
+  if(run.length&&row.day!==MindTrackCore.shiftDay(run[run.length-1].day,1))run=[];
+  run.push(row);
+  longest=Math.max(longest,run.length);
+  if(run.length===7)return {days:run,longest};
+ }
+ return {days:[],longest};
+}
+
 (async()=>{
  const $=id=>document.getElementById(id),C=MindTrackCore;
  const cloud=new MindTrackCloud(window.MINDTRACK_CONFIG);
@@ -81,19 +94,48 @@
   if(key==='before_bed')return value?'Ano':'Ne';
   return Number(value);
  }
- async function exportWorkbook(){
-  const request=generation,button=$('researchExport');
+ function studyExport(workbook){
+  const summary=addSheet(workbook,'Přehled studie',[
+   ['Kód účastníka',40],['Stav',24],['Řada dní (max. 7)',22],
+   ['Od',16],['Do',16],['Úplné dvojice',19]
+  ]);
+  const byPerson=new Map([[ownerId,[]]]);
+  for(const person of people)if(!byPerson.has(person.user_id))byPerson.set(person.user_id,[]);
+  for(const row of rows){
+   if(!byPerson.has(row.user_id))byPerson.set(row.user_id,[]);
+   byPerson.get(row.user_id).push(row);
+  }
+  const responses=[];
+  for(const [id,entries] of byPerson){
+   const {days,longest}=firstStudyWeek(entries);
+   const name=id===ownerId?'admin':id;
+   if(!days.length){
+    summary.addRow([name,'Čeká na 7 dní',longest]);
+    continue;
+   }
+   const complete=days.filter(row=>row.social_minutes!=null&&row.sleep_hours!=null).length;
+   const result=summary.addRow([name,'Zařazeno',7,responseValue(days[0],'day'),responseValue(days[6],'day'),complete]);
+   result.getCell(4).numFmt=result.getCell(5).numFmt='dd.mm.yyyy';
+   responses.push(...days);
+  }
+  return responses;
+ }
+ function fullExport(workbook){
+  const {data,period}=overview();
+  const summary=addSheet(workbook,'Přehled – '+period+' dní',overviewHeaders.map((label,i)=>[label,i===0?40:20]));
+  summary.addRows(data);
+  return [...rows.filter(r=>r.user_id===ownerId),...rows.filter(r=>r.user_id!==ownerId)];
+ }
+ async function exportWorkbook(study){
+  const request=generation,button=$(study?'studyExport':'researchExport');
   if(!authorId||$('researchContent').hidden||button.disabled)return;
   button.disabled=true;
   try{
    await import('./vendor/exceljs-4.4.0.min.js');
    if(request!==generation||!authorId)return;
-   const {data,period}=overview();
    const workbook=new window.ExcelJS.Workbook();
-   const summary=addSheet(workbook,'Přehled – '+period+' dní',overviewHeaders.map((label,i)=>[label,i===0?40:20]));
-   summary.addRows(data);
-   const responses=addSheet(workbook,'Všechny odpovědi',responseColumns.map(([,label,width])=>[label,width]));
-   const ordered=[...rows.filter(r=>r.user_id===ownerId),...rows.filter(r=>r.user_id!==ownerId)];
+   const ordered=study?studyExport(workbook):fullExport(workbook);
+   const responses=addSheet(workbook,study?'Odpovědi za 7 dní':'Všechny odpovědi',responseColumns.map(([,label,width])=>[label,width]));
    for(const row of ordered){
     const added=responses.addRow(responseColumns.map(([key])=>responseValue(row,key)));
     responseColumns.forEach(([key],i)=>{
@@ -106,7 +148,7 @@
    if(request!==generation||!authorId)return;
    const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
    const url=URL.createObjectURL(blob),link=document.createElement('a');
-   link.href=url;link.download='mindtrack-vyzkum.xlsx';link.click();
+   link.href=url;link.download=study?'mindtrack-studie-7-dni.xlsx':'mindtrack-vyzkum.xlsx';link.click();
    setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch{if(request===generation)$('researchStatus').textContent='Excel se nepodařilo vytvořit. Zkus stažení znovu.';}
   finally{button.disabled=false;}
@@ -125,7 +167,8 @@
  }
  $('researchRange').onchange=render;
  $('researchRefresh').onclick=load;
- $('researchExport').onclick=exportWorkbook;
+ $('studyExport').onclick=()=>exportWorkbook(true);
+ $('researchExport').onclick=()=>exportWorkbook(false);
  const isAuthor=session=>session?.user?.is_anonymous===false && session.user.app_metadata?.mindtrack_author===true;
  client.auth.onAuthStateChange((_event,session)=>{
   if(authorId&&(!isAuthor(session)||session.user.id!==authorId))leave();
