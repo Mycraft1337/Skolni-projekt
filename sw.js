@@ -1,6 +1,6 @@
-const BUILD='6.2.1';
+const BUILD='6.2.2';
 const CACHE='mindtrack-'+BUILD+'-'+self.registration.scope;
-const ASSETS=['./','./index.html','./styles.css?v=6.0.1','./app.js?v=6.2.1','./core.js?v=6.1.0','./cloud.js?v=6.2.1','./config.js?v=6.0.0','./reminders.js?v=6.0.0','./extras.js?v=6.2.1','./login.js?v=6.2.1','./vendor/supabase-2.49.8.js','./icon.svg','./manifest.json'];
+const ASSETS=['./','./index.html','./styles.css?v=6.0.1','./app.js?v=6.2.2','./core.js?v=6.1.0','./cloud.js?v=6.2.2','./config.js?v=6.0.0','./reminders.js?v=6.0.0','./extras.js?v=6.2.2','./login.js?v=6.2.2','./vendor/supabase-2.49.8.js','./icon.svg','./manifest.json'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS))));
 self.addEventListener('message',e=>{if(e.data?.type==='activate-update')self.skipWaiting();});
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const name of await caches.keys())if(name.startsWith('mindtrack-')&&name.endsWith(self.registration.scope)&&name!==CACHE)await caches.delete(name);await self.clients.claim();})()));

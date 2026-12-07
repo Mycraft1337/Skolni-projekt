@@ -3,6 +3,7 @@
   const get = id => document.getElementById(id);
   const cloud = new MindTrackCloud(window.MINDTRACK_CONFIG);
   let client, signingUp = false, activeUser = null, expiryTimer;
+  let reloading = false;
   const status = message => { get('accountStatus').textContent = message; };
 
   function setMode(register) {
@@ -17,6 +18,8 @@
   }
 
   function lock() {
+    if (reloading) return;
+    reloading = true;
     get('participantApp').hidden = true;
     get('authorOverviewLink').hidden = true;
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
@@ -83,6 +86,7 @@
       script.onerror = () => reject(Error('Zápisy se nepodařilo načíst. Obnov stránku.'));
       document.body.appendChild(script);
     });
+    if (reloading) return;
     get('accountForm').reset();
     get('accountGate').hidden = true;
     get('participantApp').hidden = false;
@@ -136,6 +140,6 @@
   } catch (error) { status(error.message); }
   finally {
     get('submitAccount').disabled = false;
-    if (!activeUser) get('accountGate').hidden = false;
+    if (!reloading && get('participantApp').hidden) get('accountGate').hidden = false;
   }
 })();
