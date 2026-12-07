@@ -30,7 +30,7 @@
   $('researchSummary').textContent=people.length+' účastníků · '+rows.length+' řádků celkem · období '+start+' až '+end;
   const index=new Map(rows.map(r=>[r.user_id+':'+r.day,r]));$('researchRows').replaceChildren();
   for(const p of people){let complete=0,missingMorning=0,missingEvening=0;const joined=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Prague',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(p.consent_at));
-   for(let d=start;d<=end;d=C.shiftDay(d,1)){if(d<joined)continue;const r=index.get(p.user_id+':'+d);const m=r?.sleep_hours!=null,e=r?.social_minutes!=null;if(m&&e)complete++;if(!m)missingMorning++;if(!e)missingEvening++;}
+   for(let d=start;d<=end;d=C.shiftDay(d,1)){const r=index.get(p.user_id+':'+d);const m=r?.sleep_hours!=null,e=r?.social_minutes!=null;if(m&&e)complete++;if(d>=joined){if(!m)missingMorning++;if(!e)missingEvening++;}}
    const tr=document.createElement('tr');for(const v of [p.user_id,complete,missingMorning,missingEvening]){const td=document.createElement('td');td.textContent=v;tr.append(td);}$('researchRows').append(tr);
   }
  }

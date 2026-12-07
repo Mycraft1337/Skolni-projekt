@@ -20,7 +20,7 @@
     get('participantApp').hidden = true;
     get('authorOverviewLink').hidden = true;
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
-    get('accountGate').hidden = false;
+    get('accountGate').hidden = true;
     location.reload();
   }
 
@@ -65,8 +65,7 @@
     if (!session || session.user.is_anonymous !== false || session.expires_at * 1000 <= Date.now()) return;
     const userId = session.user.id;
     const ownerKey = 'mindtrack.owner.' + userId;
-    let ownerId;
-    if (!navigator.onLine) ownerId = localStorage.getItem(ownerKey);
+    let ownerId = localStorage.getItem(ownerKey);
     if (!ownerId) {
       ownerId = await cloud.identify();
       localStorage.setItem(ownerKey, ownerId);
@@ -135,5 +134,8 @@
       status('Vytvoř si účet v tomto prohlížeči a zachováš si své dosavadní zápisy.');
     } else await open(data.session);
   } catch (error) { status(error.message); }
-  finally { get('submitAccount').disabled = false; }
+  finally {
+    get('submitAccount').disabled = false;
+    if (!activeUser) get('accountGate').hidden = false;
+  }
 })();

@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { JSDOM } = require('jsdom');
+const { JSDOM, VirtualConsole } = require('jsdom');
 const { webcrypto } = require('node:crypto');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 async function boot(anonymous, author = false) {
-  const dom = new JSDOM(read('index.html'), { url: 'https://example.test/', runScripts: 'outside-only' });
+  const dom = new JSDOM(read('index.html'), { url: 'https://example.test/', runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
   const w = dom.window, d = w.document;
   w.localStorage.setItem('mindtrack.auth.v2', 'test session');
   w.localStorage.setItem('mindtrack.state.v2.old', 'test data');
@@ -18,11 +18,11 @@ async function boot(anonymous, author = false) {
   Object.defineProperty(w, 'crypto', { value: webcrypto });
   w.TextEncoder = TextEncoder;
   let session = anonymous ? { user: { id: 'existing', is_anonymous: true } } : null;
-  let registration;
+  let registration, signOut;
   w.MindTrackCloud = class {
     async clientReady() {
       return { auth: {
-        onAuthStateChange() {},
+        onAuthStateChange(callback) { signOut = () => callback('SIGNED_OUT', null); },
         getSession: async () => ({ data: { session } }),
         signInWithPassword: async ({password}) => {
           if (password !== 'example-password') return { error: Error('invalid') };
@@ -32,7 +32,7 @@ async function boot(anonymous, author = false) {
       } };
     }
     async account(action, payload) { registration = { action, ...payload }; }
-    async identify() { return 'existing'; }
+    async identify() { throw Error('unreachable network'); }
   };
   const append = d.body.appendChild.bind(d.body);
   d.body.appendChild = node => { append(node); if (node.tagName==='SCRIPT') node.onload(); return node; };
@@ -44,12 +44,13 @@ async function boot(anonymous, author = false) {
   assert.equal(w.sessionStorage.getItem('mindtrack.drafts.v4.old'), null);
   assert.equal(w.localStorage.getItem('another-app'), 'keep');
   assert.equal(d.querySelector('script[src*="app.js"]'), null);
+  w.localStorage.setItem('mindtrack.owner.existing','existing');
   const submit = async password => {
     get('loginName').value = 'Test_Name';
     get('loginPassword').value = password;
     await get('accountForm').onsubmit({ preventDefault() {} });
   };
-  return { w, get, submit, registration: () => registration };
+  return { w, get, submit, signOut: () => signOut(), registration: () => registration };
 }
 (async () => {
   const fresh = await boot(false);
@@ -67,6 +68,9 @@ async function boot(anonymous, author = false) {
   const author = await boot(false, true);
   await author.submit('example-password');
   assert.equal(author.get('authorOverviewLink').hidden, false);
+  author.signOut();
+  assert.equal(author.get('accountGate').hidden, true);
+  assert.equal(author.get('participantApp').hidden, true);
   author.w.close();
 
   const legacy = await boot(true);

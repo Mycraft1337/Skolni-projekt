@@ -5,6 +5,7 @@ const locks = require('./test-locks.js')();
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const key = 'mindtrack.state.v2.test';
 const values = new Map(), uploads = [];
+const remote = new Map();
 const storage = {
   getItem: name => values.get(name) ?? null,
   setItem: (name, value) => values.set(name, value),
@@ -19,10 +20,11 @@ function tab() {
   w.navigator.locks = locks;
   w.scrollTo = () => {};
   w.mindtrackAccount = { userId:'test', ownerId:'owner', cloud:{
-    userId:'owner', identify:async()=>{}, enroll:async()=>{}, load:async()=>[],
+    userId:'owner', identify:async()=>{}, enroll:async()=>{}, load:async()=>[...remote.values()],
     upload:async batch=>{
       if(!connected)throw Error('offline fixture');
       uploads.push(...batch);
+      for(const entry of batch)remote.set(entry.date,{...entry,dirty:false});
       return batch;
     }
   } };
@@ -53,9 +55,12 @@ function tab() {
   const day=state().entries.find(e=>e.date==='2026-03-03');
   assert.equal(day.sleepHours,1);assert.equal(day.socialMinutes,60);
   assert.deepEqual(day.changedParts.sort(),['evening','morning']);
+  remote.set('2026-03-05',{schemaVersion:4,date:'2026-03-05',socialMinutes:45,mood:2});
   connected=true;
   await a.get('syncNow').onclick();
   assert.equal(uploads.length,3);
+  assert.equal(state().entries.length,4);
+  assert.ok(state().entries.some(e=>e.date==='2026-03-05'));
   assert.ok(state().entries.every(e=>!e.dirty));
   a.w.close();b.w.close();
   console.log('Concurrent check-ins: passed (two offline tabs, different dates, both halves, reconnect)');

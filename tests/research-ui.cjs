@@ -23,7 +23,7 @@ async function boot(session) {
           assert.equal(body.action, 'research');
           calls.push(body.table);
           const day = w.MindTrackCore.yesterday();
-          const row = body.table === 'participants' ? { user_id: 'test', consent_at: day + 'T09:00:00Z' } :
+          const row = body.table === 'participants' ? { user_id: 'test', consent_at: w.MindTrackCore.today() + 'T09:00:00Z' } :
             { user_id: 'test', day, social_minutes: 60, mood: 3, sleep_hours: 8, sleep_quality: 4 };
           return { data: { rows: [row] } };
         } }
@@ -44,7 +44,7 @@ async function boot(session) {
   const author = await boot({ user: { id: 'author', is_anonymous: false, app_metadata: { mindtrack_author: true } } });
   assert.equal(author.get('researchContent').hidden, false);
   assert.deepEqual(author.calls, ['participants', 'entries']);
-  assert.equal(author.get('researchRows').querySelectorAll('td')[1].textContent, '1');
+  assert.deepEqual(Array.from(author.get('researchRows').querySelectorAll('td'), cell => cell.textContent), ['test','1','0','0']);
   await author.get('researchRefresh').onclick();
   assert.equal(author.calls.length, 4);
   author.signOut();

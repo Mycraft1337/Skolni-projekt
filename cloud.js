@@ -63,13 +63,24 @@
       }
       return saved;
     }
-    async load() {
-      const rows=[];for(let offset=0;;offset+=500){const r=await this.client.from('mindtrack_entries').select('*').eq('user_id',this.userId).order('day').range(offset,offset+499);if(r.error)throw r.error;rows.push(...r.data.map(root.MindTrackCore.fromRow));if(r.data.length<500)return rows;}
+    async load(versions) {
+      const rows = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await this.client.from('mindtrack_entries').select('*')
+          .eq('user_id',this.userId).order('day').range(offset,offset+499);
+        if (error) throw error;
+        for (const row of data) {
+          if (versions) versions[row.day] = row.updated_at;
+          rows.push(root.MindTrackCore.fromRow(row));
+        }
+        if (data.length < 500) return rows;
+      }
     }
     async account(action,extra={}){const r=await this.client.functions.invoke('mindtrack-account',{body:{action,...extra}});if(r.error){let msg;try{msg=(await r.error.context.json()).error;}catch{}throw Error(msg||'Připojení se nepodařilo.');}if(r.data.error)throw Error(r.data.error);return r.data;}
-    async withdraw() {
-      const r=await this.client.from('mindtrack_participants').delete().eq('user_id',this.userId).select('user_id');
-      if(r.error)throw r.error;
+    async withdraw(versions) {
+      const { data, error } = await this.client.rpc('mindtrack_withdraw_snapshot', {p_versions:versions});
+      if (error) throw error;
+      if (data !== true) throw Error('Zápisy se mezitím změnily na jiném zařízení. Zopakuj smazání pro aktuální kopii.');
     }
   }
   root.MindTrackCloud=MindTrackCloud;

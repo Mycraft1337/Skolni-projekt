@@ -57,14 +57,18 @@ async function lock(name, action){
  });
 }
 
+function persistState() {
+ entries.sort((a,b)=>b.date.localeCompare(a.date));
+ state.entries=entries;
+ localStorage.setItem(KEY,JSON.stringify(state));
+}
+
 function changeState(action){
  return lock('state',async()=>{
   readState();
   try{
    await action();
-   entries.sort((a,b)=>b.date.localeCompare(a.date));
-   state.entries=entries;
-   localStorage.setItem(KEY,JSON.stringify(state));
+   persistState();
   }catch(error){readState();throw error;}
  });
 }
@@ -129,30 +133,35 @@ async function sync(){
  }
 }
 
+function mergeHistory(remote) {
+ const history=new Map(remote.map(e=>[e.date,e]));
+ for(const entry of entries){
+  if(entry.keepIfMissing&&!history.has(entry.date))entry.localParts=C.presentParts(entry);
+  if(entry.dirty||entry.localParts?.length)history.set(entry.date,overlayLocal(history.get(entry.date),entry,C.pendingParts(entry)));
+ }
+ for(const day of [...state.deleted,...(state.hiddenDates||[])])history.delete(day);
+ entries=[...history.values()];state.ownerId=cloud.userId;
+}
+
 async function restoreCloud(){
  if(busy)return;
  try{
   await lock('cloud',async()=>{
+   readState();
+   if(hasPending())await uploadPending();
    await cloud.identify(state.ownerId);
    const remote=await cloud.load();
-   await changeState(()=>{
-    const history=new Map(remote.map(e=>[e.date,e]));
-    for(const entry of entries){
-     if(entry.keepIfMissing&&!history.has(entry.date))entry.localParts=C.presentParts(entry);
-     if(entry.dirty||entry.localParts?.length)history.set(entry.date,overlayLocal(history.get(entry.date),entry,C.pendingParts(entry)));
-    }
-    for(const day of [...state.deleted,...(state.hiddenDates||[])])history.delete(day);
-    entries=[...history.values()];state.ownerId=cloud.userId;
-   });
+   await changeState(()=>mergeHistory(remote));
+   if(activePeriod&&!$('entryForm').hidden)openForm(activePeriod);
    status('Odeslaná historie byla načtena.');
   });
  }catch(error){status('Historii se nepodařilo načíst: '+error.message);}
  refreshStatus();
- if(hasPending())sync();
+ if(hasPending()&&!retryTimer)sync();
 }
 function available(){if(busy){showToast('Počkej na dokončení odesílání.');return false;}return true;}
 function showView(name){document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(name==='dashboard')renderDashboard();if(name==='history')renderHistory();window.scrollTo(0,0);}
-let activePeriod=null;
+let activePeriod=null, followsToday=true, displayedToday=C.today();
 const DRAFT_KEY='mindtrack.drafts.v4.'+window.mindtrackAccount.userId;
 try{if(!localStorage.getItem(DRAFT_KEY)&&sessionStorage.getItem(DRAFT_KEY))localStorage.setItem(DRAFT_KEY,sessionStorage.getItem(DRAFT_KEY));}catch{}
 function draftKey(){return $('date').value+':'+activePeriod;}
@@ -167,12 +176,29 @@ function writeDraft(key,values){
  // Each day and period has its own slot so typing in another tab cannot erase it.
  localStorage.setItem(DRAFT_KEY+'.'+key,JSON.stringify(values));
 }
-function home(day=C.today()){
+function home(day, follow=day===undefined){
  if(!available())return;
- activePeriod=null;showView('entry');$('entryForm').hidden=true;
- $('date').max=C.today();$('date').value=typeof day==='string'?day:C.today();
+ followsToday=follow;activePeriod=null;showView('entry');$('entryForm').hidden=true;
+ $('date').max=C.today();$('date').value=day??C.today();
  updateChoices();
 }
+function updateDay(){
+ const today=C.today();
+ if(today===displayedToday)return;
+ displayedToday=today;
+ $('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');
+ $('date').max=today;$('historyMonth').max=today.slice(0,7);
+ if(followsToday&&!activePeriod)$('date').value=today;
+ refreshStatus();
+}
+function scheduleMidnight(){
+ const next=new Date();next.setHours(24,0,0,0);
+ setTimeout(()=>{updateDay();scheduleMidnight();},next.getTime()-Date.now()+1);
+}
+window.addEventListener('focus',updateDay);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateDay();});
+scheduleMidnight();
+
 function updateChoices(){
  const day=$('date').value;
  for(const period of ['morning','evening']){
@@ -185,6 +211,7 @@ function updateChoices(){
 }
 function openForm(period){
  if(!available())return;
+ updateDay();
  activePeriod=period;
  const key=period==='morning'?C.shiftDay($('date').value,-1):$('date').value;
  const entry=entries.find(e=>e.date===key);
@@ -218,7 +245,18 @@ async function deleteDays(day){
  const days=day?[day]:entries.map(e=>e.date);
  try{
   await changeState(()=>{
-   for(const date of days)queueDelete(date);
+   for(const date of days){
+    queueDelete(date);
+    writeDraft(date+':evening',null);
+    writeDraft(C.shiftDay(date,1)+':morning',null);
+   }
+   if(!day){
+    for(const storage of [localStorage,sessionStorage]){
+     for(const key of Object.keys(storage)){
+      if(key===DRAFT_KEY||key.startsWith(DRAFT_KEY+'.'))storage.removeItem(key);
+     }
+    }
+   }
    entries=entries.filter(e=>!days.includes(e.date));
   });
   refreshStatus();sync();
@@ -300,9 +338,9 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.2.0';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.2.1';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>b.dataset.view==='entry'?home():showView(b.dataset.view));
-$('topAdd').onclick=()=>home();$('historyAdd').onclick=()=>home();$('viewHistory').onclick=()=>showView('history');$('cancelEntry').onclick=()=>home($('date').value);
+$('topAdd').onclick=()=>home();$('historyAdd').onclick=()=>home();$('viewHistory').onclick=()=>showView('history');$('cancelEntry').onclick=()=>home(followsToday?C.today():$('date').value,followsToday);
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}home($('date').value);};
 $('morningChoice').onclick=()=>openForm('morning');$('eveningChoice').onclick=()=>openForm('evening');
 $('entryForm').onsubmit=async e=>{
@@ -321,7 +359,7 @@ $('entryForm').onsubmit=async e=>{
  try{await changeState(()=>putParts(record,[part]));}
  catch(error){$('formMessage').textContent='Zápis se nepodařilo uložit do zařízení. '+error.message;return;}
  if(JSON.stringify(readDraft(draft))===savedDraft)writeDraft(draft,null);
- if(activePeriod===part&&$('date').value===selectedDay)home(selectedDay);
+ if(activePeriod===part&&$('date').value===selectedDay)home(followsToday?C.today():selectedDay,followsToday);
  refreshStatus();showToast(morning?'Ranní zápis uložen.':'Večerní zápis uložen.');sync();
 };
 $('exportCsv').onclick=()=>downloadBlob(C.csv(entries),'mindtrack-v4.csv','text/csv;charset=utf-8');
@@ -348,21 +386,34 @@ $('withdrawSharing').onclick=async()=>{
  try{
   await lock('cloud',()=>changeState(async()=>{
    await cloud.identify(state.ownerId);
-   const disabled=await cloud.client.functions.invoke('mindtrack-push',{body:{action:'disable'}});
-   if(disabled.error)throw disabled.error;
-   await cloud.withdraw();
+   const versions={};
+   const remote=await cloud.load(versions);
+   mergeHistory(remote);
+   // Save the copy before the server may delete anything, including if this
+   // tab closes or the successful response is lost. Pending edits stay local.
+   for(const entry of entries){
+    entry.localParts=[...new Set([...(entry.localParts||[]),...C.pendingParts(entry)])];
+    entry.dirty=false;entry.changedParts=[];entry.keepIfMissing=true;
+   }
+   persistState();
+   await cloud.withdraw(versions);
    state.deleted=[];
-   for(const entry of entries){entry.dirty=false;entry.changedParts=[];entry.localParts=C.presentParts(entry);}
+   for(const entry of entries){entry.localParts=C.presentParts(entry);delete entry.keepIfMissing;}
   }));
   status('Odeslané záznamy byly smazány.');showToast('Odeslané záznamy byly smazány.');refreshStatus();
  }catch(error){$('cloudError').textContent='Smazání se nepodařilo dokončit. '+error.message;}
  finally{busy=false;}
 };
-$('syncNow').onclick=()=>hasPending()?sync():restoreCloud();
-window.addEventListener('online',sync);
+$('syncNow').onclick=restoreCloud;
+window.addEventListener('online',restoreCloud);
 const legacy=localStorage.getItem('mindtrack.entries.v1.'+window.mindtrackAccount.userId);if(legacy){$('legacyExport').hidden=$('legacyNote').hidden=false;$('legacyExport').onclick=()=>downloadBlob(legacy,'mindtrack-puvodni-v1.json','application/json');}
 
-$('entryForm').addEventListener('input',()=>{if(!activePeriod)return;writeDraft(draftKey(),Object.fromEntries(new FormData($('entryForm'))));});
+$('entryForm').addEventListener('input',event=>{
+ const field=event.target;
+ if(!activePeriod||!field.name||field.disabled)return;
+ const key=draftKey();
+ writeDraft(key,{...readDraft(key),[field.name]:field.value});
+});
 function updatePeriodLabels(){
  const day=$('date').value,opts={weekday:'long',day:'numeric',month:'numeric'};
  $('dayHeading').textContent='Jaký byl tvůj den?';$('dayDates').textContent=formatDate(day,opts)+' · vyplň večer';
@@ -370,7 +421,7 @@ function updatePeriodLabels(){
  $('saveCheckin').textContent=activePeriod==='morning'?'Uložit ranní zápis':'Uložit večerní zápis';
 }
 function initWheels(){document.querySelectorAll('.time-wheel').forEach(w=>{const input=$(w.dataset.input),values=['',...Array.from({length:Number(w.dataset.max)+1},(_,i)=>String(i))];w.innerHTML=values.map((v,i)=>`<div class="time-option" role="option" id="${input.id}Option${i}" data-index="${i}" aria-selected="false">${v===''?'—':v.padStart(2,'0')}</div>`).join('');
- const select=(i,emit=true,scroll=true)=>{i=Math.max(0,Math.min(values.length-1,i));input.value=values[i];w.querySelectorAll('.time-option').forEach((o,j)=>{o.setAttribute('aria-selected',String(i===j));});w.setAttribute('aria-activedescendant',input.id+'Option'+i);if(scroll)w.scrollTop=i*40;if(emit)input.dispatchEvent(new Event('input',{bubbles:true}));};
+ const select=(i,emit=true,scroll=true)=>{i=Math.max(0,Math.min(values.length-1,i));const changed=input.value!==values[i];input.value=values[i];w.querySelectorAll('.time-option').forEach((o,j)=>{o.setAttribute('aria-selected',String(i===j));});w.setAttribute('aria-activedescendant',input.id+'Option'+i);if(scroll)w.scrollTop=i*40;if(emit&&changed)input.dispatchEvent(new Event('input',{bubbles:true}));};
  w.refresh=()=>select(Math.max(0,values.indexOf(input.value)),false);w.move=step=>select(values.indexOf(input.value)+step);w.addEventListener('scroll',()=>{if(!input.disabled&&w.closest('.view').classList.contains('active')&&!$('entryForm').hidden)select(Math.round(w.scrollTop/40),true,false);});w.addEventListener('click',e=>{const o=e.target.closest('.time-option');if(o)select(Number(o.dataset.index));});w.addEventListener('keydown',e=>{const steps={ArrowUp:-1,ArrowDown:1,PageUp:-5,PageDown:5};if(e.key in steps){e.preventDefault();w.move(steps[e.key]);}else if(e.key==='Home'||e.key==='End'){e.preventDefault();select(e.key==='Home'?1:values.length-1);}});
  });document.querySelectorAll('[data-wheel]').forEach(b=>b.onclick=()=>$(b.dataset.wheel+'Wheel').move(Number(b.dataset.step)));}
 function refreshWheels(){document.querySelectorAll('.time-wheel').forEach(w=>w.refresh());}
@@ -381,7 +432,7 @@ const reminderController=new MindTrackReminders(cloud,()=>state.ownerId,id=>{sta
 function openNotification(period,day){if(!['morning','evening'].includes(period))return;if(!C.validDate(day)||day>C.today()||day<'2020-01-02')day=C.today();home(day);openForm(period);}
 const deepLink=new URLSearchParams(location.search);openNotification(deepLink.get('checkin'),deepLink.get('day'));
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='mindtrack-open')openNotification(e.data.period,e.data.day);});
-if(hasPending())sync();else if(state.ownerId||cloud.hasSavedSession)restoreCloud();
+if(hasPending()||state.ownerId||cloud.hasSavedSession)restoreCloud();
 initExtras();
 if('serviceWorker'in navigator)(async()=>{
  try{const reg=await navigator.serviceWorker.register('./sw.js');const offer=()=>{$('updateNotice').hidden=false;$('applyUpdate').onclick=()=>{if(reg.waiting){reg.waiting.postMessage({type:'activate-update'});}else location.reload();};};if(reg.waiting)offer();reg.addEventListener('updatefound',()=>{const w=reg.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offer();});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!$('updateNotice').hidden)location.reload();});await reg.update();}catch{}
