@@ -88,14 +88,20 @@ function refreshStatus(){renderDashboard();renderHistory();if(C.validDate($('dat
 function queueDelete(day){
  const entry=entries.find(item=>item.date===day);
  const identity=C.remoteIdentity(entry);
- if(entry&&!identity&&!entry.dirty&&C.presentParts(entry).every(part=>entry.localParts?.includes(part)))return;
+ if(!identity){
+  if(entry?.firstWrite){
+   state.cancelledWrites=state.cancelledWrites||{};
+   state.cancelledWrites[entry.firstWrite.id]=day;
+  }
+  return;
+ }
  state.deleted=[...new Set([...state.deleted,day])];
  state.deletionVersions=state.deletionVersions||{};
  state.deletionVersions[day]=crypto.randomUUID();
  state.deletionIds=state.deletionIds||{};
  state.deletionIds[day]=identity;
 }
-function hasPending(){return entries.some(e=>e.dirty)||state.deleted.length>0;}
+function hasPending(){return entries.some(e=>e.dirty)||state.deleted.length>0||Object.keys(state.cancelledWrites||{}).length>0;}
 
 function overlayLocal(remote, local, fields){
  const privateParts=local.localParts||[];
@@ -110,18 +116,28 @@ function overlayLocal(remote, local, fields){
 
 async function uploadPending(){
  readState();
- const batch=entries.filter(e=>e.dirty);
- const deleted=[...state.deleted],versions={...state.deletionVersions};
- if(!batch.length&&!deleted.length)return;
+ if(!hasPending())return;
  status('Odesílám změny…');
  await cloud.identify(state.ownerId);
- const saved=await cloud.upload(batch,deleted,state.deletionIds)||[];
+ let batch,deleted,versions,ids,cancelled;
+ await changeState(()=>{
+  batch=entries.filter(e=>e.dirty);
+  for(const entry of batch){
+   if(!C.remoteIdentity(entry)&&!entry.firstWrite){
+    entry.firstWrite={id:crypto.randomUUID(),values:C.clean(entry),parts:C.pendingParts(entry),fields:C.pendingFields(entry)};
+   }
+  }
+  deleted=[...state.deleted];versions={...state.deletionVersions};
+  ids={...state.deletionIds};cancelled={...state.cancelledWrites};
+ });
+ const saved=await cloud.upload(batch,deleted,ids,cancelled)||[];
  await changeState(()=>{
   state.ownerId=cloud.userId;
   for(const sent of batch){
    const index=entries.findIndex(e=>e.date===sent.date);
    if(index<0)continue;
    const current=entries[index],reply=saved.find(e=>e.date===sent.date);
+   if(sent.firstWrite && sent.firstWrite.id!==current.firstWrite?.id)continue;
    if(reply?.deletedRemotely){
     if(C.remoteIdentity(current)!==C.remoteIdentity(sent))continue;
     if(current.localParts?.length){
@@ -130,10 +146,12 @@ async function uploadPending(){
     $('syncConflict').hidden=false;
     continue;
    }
-   const sentFields=C.pendingFields(sent);
-   const stillPending=C.pendingFields(current).filter(field=>!sentFields.includes(field)||current[field]!==sent[field]);
+   const sentFields=sent.firstWrite?.fields||C.pendingFields(sent);
+   const sentValues=sent.firstWrite?.values||sent;
+   const stillPending=C.pendingFields(current).filter(field=>!sentFields.includes(field)||current[field]!==sentValues[field]);
    entries[index]=overlayLocal(reply||sent,current,stillPending);
   }
+  for(const id of Object.keys(cancelled))delete state.cancelledWrites[id];
   for(const day of deleted){
    if(state.deletionVersions?.[day]!==versions[day])continue;
    state.deleted=state.deleted.filter(value=>value!==day);
@@ -174,7 +192,7 @@ async function restoreCloud(){
  try{
   await lock('cloud',async()=>{
    readState();
-   if(hasPending())await uploadPending();
+   while(hasPending())await uploadPending();
    await cloud.identify(state.ownerId);
    const remote=await cloud.load();
    await changeState(()=>mergeHistory(remote));
@@ -220,10 +238,16 @@ function navigate(view,day,period,mode='push'){
    form.scrollIntoView?.({block:'start'});
   }
  }else showView(view);
- const route={user:window.mindtrackAccount.userId,view,day:day??null,period:period??null};
+ const route={user:window.mindtrackAccount.userId,view,day:period?$('date').value:day??null,period:period??null};
  const previous=history.state?.mindtrack;
  if(mode==='restore'||(mode==='push'&&JSON.stringify(previous)===JSON.stringify(route)))return;
- history[mode==='replace'?'replaceState':'pushState']({mindtrack:route},'');
+ const parent=mode==='replace'?history.state?.parent:previous;
+ if(mode==='replace'&&previous?.period&&parent?.user===route.user&&parent.view==='entry'&&!parent.period&&
+    (parent.day??C.today())===(route.day??C.today())){
+  history.back();
+  return;
+ }
+ history[mode==='replace'?'replaceState':'pushState']({mindtrack:route,parent},'');
 }
 function restoreRoute(route){
  if(route?.user!==window.mindtrackAccount.userId)return false;
@@ -325,7 +349,7 @@ function putParts(record,parts,fields=C.answerFields(parts),base=null){
  for(const part of parts)updated[part+'RecordedAt']=record[part+'RecordedAt'];
  updated.schemaVersion=updated.bedMinutes!=null?2:4;
  entries=entries.filter(e=>e.date!==record.date);
- entries.push({...C.clean(updated),remoteId:C.remoteIdentity(base)||C.remoteIdentity(old),dirty:true,changedFields,changedParts,localParts});
+ entries.push({...C.clean(updated),firstWrite:old?.firstWrite,remoteId:C.remoteIdentity(base)||C.remoteIdentity(old),dirty:true,changedFields,changedParts,localParts});
  state.deleted=state.deleted.filter(day=>day!==record.date);
  state.hiddenDates=state.hiddenDates?.filter(day=>day!==record.date);
 }
@@ -396,7 +420,7 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.3.0';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.3.1';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 $('topAdd').onclick=$('historyAdd').onclick=()=>navigate('entry');$('viewHistory').onclick=()=>navigate('history');$('cancelEntry').onclick=()=>navigate('entry',followsToday?undefined:$('date').value,null,'replace');
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}navigate('entry',$('date').value);};

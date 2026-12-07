@@ -58,22 +58,20 @@
       if(!session?.user?.id || (expectedId && owner!==expectedId)) throw Error('Přihlášení neodpovídá účastníkovi v tomto prohlížeči.');
       this.userId=owner;return this.userId;
     }
-    async enroll() {
-      const current=await this.client.from('mindtrack_participants').select('user_id').eq('user_id',this.userId).maybeSingle();
-      if(current.error) throw current.error;
-      if(!current.data) {const r=await this.client.from('mindtrack_participants').insert({user_id:this.userId,consent_version:'2026-11-v3-auto-notice'});if(r.error)throw r.error;}
-    }
-    async upload(entries, deleted, deletionIds={}) {
-      // Tombstones remain locally until the entire operation succeeds; retries are idempotent.
+    async upload(entries, deleted, deletionIds={}, cancelled={}) {
+      for(const [request,day] of Object.entries(cancelled)){
+        const {error}=await this.client.rpc('mindtrack_initial_save',{p_request:request,p_day:day});
+        if(error)throw error;
+      }
       for(const day of deleted){
         let remove=this.client.from('mindtrack_entries').delete().eq('user_id',this.userId).eq('day',day);
         const id=deletionIds[day];
-        if(id&&id!=='legacy')remove=remove.eq('entry_id',id);
+        if(!id)continue; // Older queues may have discarded an unconfirmed local entry.
+        if(id!=='legacy')remove=remove.eq('entry_id',id);
         const {error}=await remove;
         if(error)throw error;
       }
       const core=root.MindTrackCore, saved=[];
-      let enrolled=false;
       for(const entry of entries){
         const parts=entry.changedParts||core.presentParts(entry);
         const record=core.row(core.copyParts({},entry,parts),this.userId);
@@ -94,8 +92,15 @@
             continue;
           }
         }else{
-          if(!enrolled){await this.enroll();enrolled=true;}
-          result=await this.client.rpc('mindtrack_save_entry',{p_record:record,p_parts:parts});
+          const first=entry.firstWrite;
+          const initial=core.row(core.copyParts({},first.values,first.parts),this.userId);
+          result=await this.client.rpc('mindtrack_initial_save',{
+            p_request:first.id,p_day:entry.date,p_record:initial,p_parts:first.parts
+          });
+          if(!result.error&&Array.isArray(result.data)&&!result.data.length){
+            saved.push({date:entry.date,deletedRemotely:true});
+            continue;
+          }
         }
         if(result.error)throw result.error;
         const row=Array.isArray(result.data)?result.data[0]:result.data;

@@ -7,7 +7,7 @@
   <meta name="description" content="MindTrack — osobní přehled sociálních sítí, spánku a nálady.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=6.0.1">
+  <link rel="stylesheet" href="./styles.css?v=6.3.1">
   <title>MindTrack — digitální pohoda</title>
 </head>
 <body>
@@ -99,7 +99,7 @@
 
       <section class="view" id="historyView">
         <div class="page-heading"><div><p class="eyebrow">TVÉ ZÁZNAMY</p><h1>Historie</h1><p class="muted">Prohlížej, exportuj nebo smaž uložené záznamy.</p></div><button class="button button-primary" id="historyAdd">＋ Nový záznam</button></div>
-        <article class="panel"><label>Měsíc <input type="month" id="historyMonth"></label><p class="muted">Každý den: ráno = předchozí noc, večer = daný den. ✓ vyplněno, — chybí.</p><div id="calendar" class="calendar"></div></article><article class="panel history-panel"><div class="history-toolbar"><div><h2>Všechny dny</h2><p class="muted" id="historyCount">0 záznamů</p></div><div class="toolbar-actions"><button class="button button-secondary" id="exportCsv">↓ Export CSV</button><label class="button button-secondary import-label">↑ Import JSON<input type="file" id="importJson" accept=".json,application/json" hidden></label></div></div><div id="historyEntries" class="history-list"><div class="empty-state">Zatím nemáš žádné záznamy.</div></div><button class="text-button" id="legacyExport" type="button" hidden>Stáhnout původní záznamy verze 1</button><p class="muted" id="legacyNote" hidden>Starší záznamy zůstaly zachované odděleně kvůli jinému přiřazení spánku.</p><div class="danger-zone"><div><strong>Správa dat</strong><p class="muted">Smazáním odstraníš zobrazené dny také z databáze projektu.</p></div><button class="button button-danger" id="clearAll">Smazat vše</button></div>
+        <article class="panel"><label>Měsíc <input type="month" id="historyMonth"></label><p class="muted">Každý den: ráno = předchozí noc, večer = daný den. ✓ vyplněno, — chybí.</p><div id="calendar" class="calendar"></div></article><article class="panel history-panel"><div class="history-toolbar"><div><h2>Všechny dny</h2><p class="muted" id="historyCount">0 záznamů</p></div><div class="toolbar-actions"><button class="button button-secondary" id="exportCsv">↓ Export CSV</button><label class="button button-secondary import-label">↑ Import JSON<input type="file" id="importJson" accept=".json,application/json"></label></div></div><div id="historyEntries" class="history-list"><div class="empty-state">Zatím nemáš žádné záznamy.</div></div><button class="text-button" id="legacyExport" type="button" hidden>Stáhnout původní záznamy verze 1</button><p class="muted" id="legacyNote" hidden>Starší záznamy zůstaly zachované odděleně kvůli jinému přiřazení spánku.</p><div class="danger-zone"><div><strong>Správa dat</strong><p class="muted">Smazáním odstraníš zobrazené dny také z databáze projektu.</p></div><button class="button button-danger" id="clearAll">Smazat vše</button></div>
           <button class="text-button" id="withdrawSharing" type="button">Smazat odeslaná data a ponechat místní kopii</button>
           <p id="cloudError" role="alert"></p></article>
       </section>
@@ -161,11 +161,11 @@
   <button id="closeAccountHelp" class="button button-primary" type="button">Zavřít</button>
 </dialog>
   <script src="./config.js?v=6.0.0"></script>
-  <script src="./core.js?v=6.3.0"></script>
-  <script src="./cloud.js?v=6.3.0"></script>
+  <script src="./core.js?v=6.3.1"></script>
+  <script src="./cloud.js?v=6.3.1"></script>
   <script src="./reminders.js?v=6.0.0"></script>
-  <script src="./extras.js?v=6.3.0"></script>
+  <script src="./extras.js?v=6.3.1"></script>
   <script src="./vendor/supabase-2.49.8.js"></script>
-  <script src="./login.js?v=6.3.0" data-app="./app.js?v=6.3.0"></script>
+  <script src="./login.js?v=6.3.1" data-app="./app.js?v=6.3.1"></script>
 </body>
 </html>
