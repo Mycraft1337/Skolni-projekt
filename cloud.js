@@ -1,6 +1,6 @@
 /* Supabase adapter. Only a public key belongs in config.js. RLS owns authorization. */
 (function(root) {
-  const AUTH_STORAGE_KEY='mindtrack.auth.v2';
+  const AUTH_STORAGE_KEY='mindtrack.auth.v3';
   class MindTrackCloud {
     constructor(config, factory) { this.config=config; this.factory=factory; this.client=null; this.userId=null; }
     get hasSavedSession() { return Boolean(root.localStorage.getItem(AUTH_STORAGE_KEY)); }

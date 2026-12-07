@@ -5,9 +5,13 @@ const { JSDOM } = require('jsdom');
 const { webcrypto } = require('node:crypto');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-async function boot(anonymous) {
+async function boot(anonymous, author = false) {
   const dom = new JSDOM(read('index.html'), { url: 'https://example.test/', runScripts: 'outside-only' });
   const w = dom.window, d = w.document;
+  w.localStorage.setItem('mindtrack.auth.v2', 'test session');
+  w.localStorage.setItem('mindtrack.state.v2.old', 'test data');
+  w.sessionStorage.setItem('mindtrack.drafts.v4.old', 'test draft');
+  w.localStorage.setItem('another-app', 'keep');
   const get = id => d.getElementById(id);
   const loader = d.querySelector('script[data-app]');
   Object.defineProperty(d, 'currentScript', { value: loader });
@@ -22,7 +26,7 @@ async function boot(anonymous) {
         getSession: async () => ({ data: { session } }),
         signInWithPassword: async ({password}) => {
           if (password !== 'example-password') return { error: Error('invalid') };
-          session = { user: { id: 'existing', is_anonymous: false }, expires_at: Date.now()/1000 + 300 };
+          session = { user: { id: 'existing', is_anonymous: false, app_metadata: { mindtrack_author: author } }, expires_at: Date.now()/1000 + 300 };
           return { data: { session } };
         }
       } };
@@ -34,6 +38,11 @@ async function boot(anonymous) {
   d.body.appendChild = node => { append(node); if (node.tagName==='SCRIPT') node.onload(); return node; };
   await w.eval(read('login.js'));
   assert.equal(get('participantApp').hidden, true);
+  assert.equal(get('authorOverviewLink').hidden, true);
+  assert.equal(w.localStorage.getItem('mindtrack.auth.v2'), null);
+  assert.equal(w.localStorage.getItem('mindtrack.state.v2.old'), null);
+  assert.equal(w.sessionStorage.getItem('mindtrack.drafts.v4.old'), null);
+  assert.equal(w.localStorage.getItem('another-app'), 'keep');
   assert.equal(d.querySelector('script[src*="app.js"]'), null);
   const submit = async password => {
     get('loginName').value = 'Test_Name';
@@ -52,7 +61,13 @@ async function boot(anonymous) {
   assert.equal(fresh.registration().action, 'register');
   assert.match(fresh.registration().email, /^[a-f0-9]{64}@login\.mindtrack\.invalid$/);
   assert.equal(fresh.get('participantApp').hidden, false);
+  assert.equal(fresh.get('authorOverviewLink').hidden, true);
   fresh.w.close();
+
+  const author = await boot(false, true);
+  await author.submit('example-password');
+  assert.equal(author.get('authorOverviewLink').hidden, false);
+  author.w.close();
 
   const legacy = await boot(true);
   assert.equal(legacy.get('signupHint').hidden, false);

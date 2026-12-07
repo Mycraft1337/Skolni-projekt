@@ -1,11 +1,11 @@
-<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>MindTrack – přehled pro autora</title><link rel="stylesheet" href="./styles.css?v=5.0.0"></head><body><main class="research-shell">
-<h1>Přehled pro autora</h1>
-<p>Pokud si sem chodíš zapisovat spánek, náladu a čas na sítích, můžeš tuto stránku přeskočit. <a href="./">Zpět k zápisům</a></p>
-<form id="researchLogin" class="panel"><label>Klíč správce <input id="researchKey" type="password" autocomplete="off" required></label><button class="button button-primary">Načíst přehled</button></form>
+<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>MindTrack – přehled pro autora</title><link rel="stylesheet" href="./styles.css?v=6.0.1"></head><body><main class="research-shell">
+<a href="./">← Zpět k zápisům</a>
+<div id="authorPanel" hidden><h1>Přehled pro autora</h1>
+<button id="researchRefresh" class="button button-secondary" type="button">Načíst aktuální odpovědi</button>
 <p id="researchStatus" role="status"></p><section id="researchContent" hidden>
 <label>Posledních <select id="researchRange"><option value="7">7 dní</option><option value="14">14 dní</option><option value="30">30 dní</option></select></label>
-<button id="researchExport" class="button button-secondary">Stáhnout všechny odpovědi CSV</button><button id="researchLogout" class="text-button">Zamknout přehled</button>
-<p id="researchSummary"></p><p>Chybějící části se počítají za dokončené dny vybraného období od přihlášení k účasti. Neodeslané zápisy server nevidí. Ráno označuje noc následující po datu řádku. Přehled není živý snímek – pro nové odpovědi načti stránku znovu.</p>
+<button id="researchExport" class="button button-secondary">Stáhnout všechny odpovědi CSV</button>
+<p id="researchSummary"></p><p>Chybějící části se počítají za dokončené dny vybraného období od přihlášení k účasti. Neodeslané zápisy server nevidí. Ráno označuje noc následující po datu řádku. Přehled není živý snímek – pro nové odpovědi zvol „Načíst aktuální odpovědi“.</p>
 <div class="table-scroll"><table><thead><tr><th>Kód účastníka</th><th>Úplné dvojice</th><th>Chybí spánek</th><th>Chybí večer</th></tr></thead><tbody id="researchRows"></tbody></table></div>
-</section>
-</main><script src="./config.js?v=5.0.0"></script><script src="./core.js?v=5.0.0"></script><script src="./research.js?v=5.0.0"></script></body></html>
+</section></div>
+</main><script src="./config.js?v=6.0.0"></script><script src="./core.js?v=6.1.0"></script><script src="./vendor/supabase-2.49.8.js"></script><script src="./cloud.js?v=6.2.0"></script><script src="./research.js?v=6.2.0"></script></body></html>

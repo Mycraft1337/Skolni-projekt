@@ -36,16 +36,15 @@ Deno.serve(async req=>{
  try{
  const raw=await req.text();if(raw.length>4096)return reply({error:'Too large'},413);const b=JSON.parse(raw);
  if(b.action==='register'||b.action==='upgrade')return await register(req,b);
+ const jwt=req.headers.get('authorization')?.replace(/^Bearer\s+/i,'');if(!jwt)return reply({error:'Přihlášení chybí.'},401);
+ const {data,error}=await db.auth.getUser(jwt);if(error||data.user?.is_anonymous!==false)return reply({error:'Přihlášení není platné.'},401);
  if(b.action==='research'){
-  if(typeof b.key!=='string'||b.key.length!==72)return reply({error:'Neplatný klíč správce.'},401);
-  const cfg=check(await db.from('mindtrack_push_config').select('research_token').eq('id',1).single());
-  if(await digest(b.key)!==await digest(cfg.research_token))return reply({error:'Neplatný klíč správce.'},401);
+  if(data.user.app_metadata?.mindtrack_author!==true)return reply({error:'Přehled je přístupný pouze autorovi.'},403);
+  if(!['participants','entries'].includes(b.table))return reply({error:'Neznámý přehled.'},400);
   const offset=Number(b.offset||0);if(!Number.isInteger(offset)||offset<0||offset>1000000)return reply({error:'Rozsah'},400);
   if(b.table==='participants')return reply({rows:check(await db.from('mindtrack_participants').select('user_id,consent_at').order('user_id').range(offset,offset+499))});
   return reply({rows:check(await db.from('mindtrack_entries').select('user_id,day,social_minutes,sleep_minutes,sleep_hours,sleep_quality,mood,before_bed,bed_minutes,morning_recorded_at,evening_recorded_at,morning_received_at,evening_received_at').order('user_id').order('day').range(offset,offset+499))});
  }
- const jwt=req.headers.get('authorization')?.replace(/^Bearer\s+/i,'');if(!jwt)return reply({error:'Přihlášení chybí.'},401);
- const {data,error}=await db.auth.getUser(jwt);if(error||data.user?.is_anonymous!==false)return reply({error:'Přihlášení není platné.'},401);
  const device=data.user.id,canonical=await owner(device);
  if(b.action==='create-code'){
   const code=[...crypto.getRandomValues(new Uint8Array(32))].map(v=>v.toString(16).padStart(2,'0')).join('');

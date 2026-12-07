@@ -5,7 +5,7 @@ const { JSDOM } = require('jsdom');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const stateKey = 'mindtrack.state.v2.test';
-const authKey = 'mindtrack.auth.v2';
+const authKey = 'mindtrack.auth.v3';
 const draftKey = 'mindtrack.drafts.v4.test';
 const ownerId = 'original-owner';
 const remote = [

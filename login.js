@@ -18,6 +18,7 @@
 
   function lock() {
     get('participantApp').hidden = true;
+    get('authorOverviewLink').hidden = true;
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     get('accountGate').hidden = false;
     location.reload();
@@ -27,6 +28,7 @@
     if (!activeUser) return;
     if (session?.user?.id !== activeUser || session.user.is_anonymous !== false ||
         session.expires_at * 1000 <= Date.now()) return lock();
+    get('authorOverviewLink').hidden = session.user.app_metadata?.mindtrack_author !== true;
     clearTimeout(expiryTimer);
     expiryTimer = setTimeout(async () => {
       const { data } = await client.auth.getSession();
@@ -47,6 +49,16 @@
       localStorage.removeItem(key);
       sessionStorage.removeItem(key);
     }
+  }
+
+  function clearTestStorage(storage) {
+    const marker = 'mindtrack.testReset.20261207';
+    if (storage.getItem(marker)) return;
+    const legacy = /^mindtrack\.(?:auth\.v2|state\.v2|drafts\.v4|entries\.v1|owner)(?:\.|$)/;
+    for (const key of Object.keys(storage)) {
+      if (legacy.test(key)) storage.removeItem(key);
+    }
+    storage.setItem(marker, 'done');
   }
 
   async function open(session) {
@@ -111,6 +123,8 @@
 
   get('submitAccount').disabled = true;
   try {
+    clearTestStorage(localStorage);
+    clearTestStorage(sessionStorage);
     client = await cloud.clientReady();
     client.auth.onAuthStateChange((_event, session) => checkSession(session));
     window.addEventListener('pageshow', event => { if (event.persisted) lock(); });

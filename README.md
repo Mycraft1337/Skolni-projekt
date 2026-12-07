@@ -8,6 +8,8 @@ Přezdívka se v prohlížeči převede na interní přihlašovací identifikát
 
 Při uložení se vyplněná ranní nebo večerní část odešle autorovi pod kódem účastníka. Offline úpravy čekají na připojení. Odpovědi uložené v předchozí verzi při vypnutém sdílení se samy neodešlou. Účastník může svoje záznamy smazat v Historii.
 
+Přehled pro autora je dostupný po přihlášení k účtu s oprávněním `mindtrack_author` v Supabase Auth app_metadata. Stejné oprávnění ověřuje server při každém požadavku na výzkumná data.
+
 ## Historie projektu (v3.1 a další verze)
 
 Denní zápis sociálních sítí, následujícího spánku a nálady. Stres, soustředění a volné poznámky se nesbírají. Datum označuje den používání sítí a nálady; spánek patří k noci, která po tomto dni následovala. Vyplňuje se ráno.
@@ -182,22 +184,6 @@ nahradí předchozí odběr.
 `research.html` poskytuje počty úplných dvojic a chybějících částí za 7/14/30 dní a CSV všech
 odeslaných odpovědí s kódem účastníka. Nejde o nastavení délky studie; je to pouze filtr zobrazení.
 Počty chybění začínají nejdříve dnem přihlášení k účasti. Přehled nevidí neodeslané místní odpovědi.
-
-Vlastník projektu získá soukromý klíč v Supabase SQL Editoru:
-
-```sql
-select research_token from public.mindtrack_push_config where id = 1;
-```
-
-Klíč vlož pouze do chráněného přehledu. Nikdy ho nedávej do config.js, URL ani GitHubu.
-Stránka klíč drží pouze v paměti po dobu načítání; data zůstávají v paměti do zamknutí/zavření.
-Autorizaci ověřuje Edge Function, nikoli jen skrytý prvek UI. Správcovský klíč je čtecí oprávnění
-ke všem výzkumným datům, oddělené od obnovovacích kódů účastníků. Pro rotaci v SQL Editoru:
-
-```sql
-update public.mindtrack_push_config
-set research_token = gen_random_uuid()::text || gen_random_uuid()::text where id = 1;
-```
 
 ### Aktualizace a ověření
 
