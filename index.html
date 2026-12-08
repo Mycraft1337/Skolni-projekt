@@ -7,7 +7,7 @@
   <meta name="description" content="MindTrack — osobní přehled sociálních sítí, spánku a nálady.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=6.4.0">
+  <link rel="stylesheet" href="./styles.css?v=6.4.1">
   <title>MindTrack — digitální pohoda</title>
 </head>
 <body>
@@ -143,6 +143,15 @@
     <button class="text-button" id="closePrivacy" type="button">Zavřít</button>
   </dialog>
 
+  <dialog class="consent-dialog" id="reminderOffer" aria-labelledby="reminderOfferTitle" aria-describedby="reminderOfferHelp">
+    <h2 id="reminderOfferTitle">Chceš nastavit připomínky zápisů?</h2>
+    <p id="reminderOfferHelp">Můžeš si vybrat čas pro ranní i večerní zápis. Nastavení najdeš také později v části Připomínky.</p>
+    <form method="dialog" class="consent-actions">
+      <button value="setup" class="button button-primary">Ano, nastavit připomínky</button>
+      <button value="later" class="button button-secondary">Teď ne</button>
+    </form>
+  </dialog>
+
   <dialog class="consent-dialog" id="reminderDialog" aria-labelledby="reminderTitle">
     <h2 id="reminderTitle">Připomínky zápisu</h2>
     <p>Vyber si, kdy ti máme připomenout zápis. Každou část můžeš zapnout zvlášť.</p>
@@ -176,11 +185,11 @@
   <button id="closeAccountHelp" class="button button-primary" type="button">Zavřít</button>
 </dialog>
   <script src="./config.js?v=6.0.0"></script>
-  <script src="./core.js?v=6.4.0"></script>
-  <script src="./cloud.js?v=6.4.0"></script>
+  <script src="./core.js?v=6.4.1"></script>
+  <script src="./cloud.js?v=6.4.1"></script>
   <script src="./reminders.js?v=6.0.0"></script>
-  <script src="./extras.js?v=6.4.0"></script>
+  <script src="./extras.js?v=6.4.1"></script>
   <script src="./vendor/supabase-2.49.8.js"></script>
-  <script src="./login.js?v=6.4.0" data-app="./app.js?v=6.4.0"></script>
+  <script src="./login.js?v=6.4.1" data-app="./app.js?v=6.4.1"></script>
 </body>
 </html>

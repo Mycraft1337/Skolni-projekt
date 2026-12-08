@@ -12,7 +12,25 @@ function renderCalendar(){
 function initExtras(){
  $('historyMonth').min='2020-01';$('historyMonth').max=$('historyMonth').value=C.today().slice(0,7);$('historyMonth').onchange=renderCalendar;renderCalendar();
  $('showGuide').onclick=()=>$('guideDialog').showModal();$('closeGuide').onclick=()=>{localStorage.setItem('mindtrack.guide.v1','done');$('guideDialog').close();};
- if(!localStorage.getItem('mindtrack.guide.v1'))$('guideDialog').showModal();
+ const offerKey='mindtrack.reminderOffer.v1.'+window.mindtrackAccount.userId;
+ const offer=$('reminderOffer');
+ function offerReminders(){
+  if(!window.mindtrackAccount.offerReminderSetup||localStorage.getItem(offerKey))return;
+  offer.addEventListener('close',()=>{
+   // Signing out also closes open dialogs. Handle only a participant's choice.
+   if(!offer.returnValue)return;
+   localStorage.setItem(offerKey,'done');
+   if(offer.returnValue==='setup')$('reminderSettings').click();
+  },{once:true});
+  offer.oncancel=event=>{event.preventDefault();offer.close('later');};
+  offer.showModal();
+ }
+ if(!localStorage.getItem('mindtrack.guide.v1')){
+  $('guideDialog').addEventListener('close',()=>{
+   if(!$('participantApp').hidden)offerReminders();
+  },{once:true});
+  $('guideDialog').showModal();
+ }else offerReminders();
  $('accountHelp').onclick=()=>$('accountHelpDialog').showModal();
  $('closeAccountHelp').onclick=()=>$('accountHelpDialog').close();
 }

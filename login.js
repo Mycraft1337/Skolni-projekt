@@ -64,7 +64,7 @@
     storage.setItem(marker, 'done');
   }
 
-  async function open(session, answered = false) {
+  async function open(session, {genderSaved = false, afterSignIn = false} = {}) {
     if (!session || session.user.is_anonymous !== false || session.expires_at * 1000 <= Date.now()) return;
     const userId = session.user.id;
     const ownerKey = 'mindtrack.owner.' + userId;
@@ -78,7 +78,7 @@
     if (current.data.session?.user.id !== userId) throw Error('Přihlášení se změnilo. Zkus to znovu.');
     activeUser = userId;
     checkSession(current.data.session);
-    if (!answered && navigator.onLine !== false) {
+    if (!genderSaved && navigator.onLine !== false) {
       const {data, error} = await client.from('mindtrack_participants').select('study_gender').eq('user_id',ownerId).maybeSingle();
       if (reloading) return;
       if (!error && !data?.study_gender) {
@@ -95,7 +95,7 @@
     }
     let showDiary;
     const visible = new Promise(resolve => { showDiary = resolve; });
-    window.mindtrackAccount = { userId, ownerId, cloud, visible };
+    window.mindtrackAccount = { userId, ownerId, cloud, visible, offerReminderSetup: afterSignIn || genderSaved };
     const script = document.createElement('script');
     script.src = appSource;
     await new Promise((resolve, reject) => {
@@ -126,7 +126,7 @@
     try {
       const {error} = await client.rpc('mindtrack_answer_gender',{p_owner:ownerId,p_answer:get('studyGender').value});
       if (error) throw error;
-      if (!reloading) await open(session,true);
+      if (!reloading) await open(session,{genderSaved:true});
     } catch { status('Odpověď se nepodařilo uložit. Zkontroluj připojení a zkus to znovu.'); }
     finally { get('saveGender').disabled = false; }
   };
@@ -150,7 +150,7 @@
       }
       const result = await client.auth.signInWithPassword({ email, password });
       if (result.error) throw Error('Přihlášení se nezdařilo. Zkontroluj přezdívku a heslo nebo zkus připojení znovu.');
-      await open(result.data.session);
+      await open(result.data.session,{afterSignIn:true});
     } catch (error) { status(error.message); }
     finally { get('submitAccount').disabled = get('switchAccountMode').disabled = false; }
   };
