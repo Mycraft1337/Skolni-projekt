@@ -3,7 +3,7 @@
   const get = id => document.getElementById(id);
   const cloud = new MindTrackCloud(window.MINDTRACK_CONFIG);
   let client, signingUp = false, activeUser = null, expiryTimer;
-  let reloading = false, profileSession = null;
+  let reloading = false;
   const status = message => { get('accountStatus').textContent = message; };
 
   function setMode(register) {
@@ -64,9 +64,12 @@
     storage.setItem(marker, 'done');
   }
 
-  async function open(session, {genderSaved = false, afterSignIn = false} = {}) {
+  async function open(session, answer = null) {
     if (!session || session.user.is_anonymous !== false || session.expires_at * 1000 <= Date.now()) return;
     const userId = session.user.id;
+    const pendingKey = 'mindtrack.pendingGender.' + userId;
+    if (answer !== null) sessionStorage.setItem(pendingKey, answer);
+    const pendingAnswer = sessionStorage.getItem(pendingKey);
     const ownerKey = 'mindtrack.owner.' + userId;
     let ownerId = localStorage.getItem(ownerKey);
     if (!ownerId) {
@@ -78,24 +81,16 @@
     if (current.data.session?.user.id !== userId) throw Error('Přihlášení se změnilo. Zkus to znovu.');
     activeUser = userId;
     checkSession(current.data.session);
-    if (!genderSaved && navigator.onLine !== false) {
-      const {data, error} = await client.from('mindtrack_participants').select('study_gender').eq('user_id',ownerId).maybeSingle();
+    if (reloading) return;
+    if (pendingAnswer !== null) {
+      const { error } = await client.rpc('mindtrack_answer_gender', { p_owner: ownerId, p_answer: pendingAnswer });
+      if (error) throw Error('Odpověď se nepodařilo uložit. Zkontroluj připojení a zkus přihlášení znovu.');
+      sessionStorage.removeItem(pendingKey);
       if (reloading) return;
-      if (!error && !data?.study_gender) {
-        profileSession = {session, ownerId};
-        get('genderStep').closest('section').setAttribute('aria-labelledby','genderQuestion');
-        get('credentialsStep').hidden = true;
-        get('genderStep').hidden = false;
-        get('accountGate').hidden = false;
-        get('genderQuestion').focus();
-        status('');
-        return;
-      }
-      // A cached login must still open the diary when the server is unreachable.
     }
     let showDiary;
     const visible = new Promise(resolve => { showDiary = resolve; });
-    window.mindtrackAccount = { userId, ownerId, cloud, visible, offerReminderSetup: afterSignIn || genderSaved };
+    window.mindtrackAccount = { userId, ownerId, cloud, visible, offerReminderSetup: pendingAnswer !== null };
     const script = document.createElement('script');
     script.src = appSource;
     await new Promise((resolve, reject) => {
@@ -107,7 +102,6 @@
     get('accountForm').reset();
     get('accountGate').hidden = true;
     get('participantApp').hidden = false;
-    profileSession = null;
     showDiary();
   }
 
@@ -118,25 +112,16 @@
   }
 
   get('switchAccountMode').onclick = () => setMode(!signingUp);
-  get('genderStep').onsubmit = async event => {
-    event.preventDefault();
-    if (!profileSession || get('saveGender').disabled) return;
-    const {session, ownerId} = profileSession;
-    get('saveGender').disabled = true;
-    try {
-      const {error} = await client.rpc('mindtrack_answer_gender',{p_owner:ownerId,p_answer:get('studyGender').value});
-      if (error) throw error;
-      if (!reloading) await open(session,{genderSaved:true});
-    } catch { status('Odpověď se nepodařilo uložit. Zkontroluj připojení a zkus to znovu.'); }
-    finally { get('saveGender').disabled = false; }
-  };
-  get('genderLogout').onclick = get('logout').onclick = () => { cloud.signOutDevice(); lock(); };
+  get('logout').onclick = () => { cloud.signOutDevice(); lock(); };
   window.addEventListener('storage',event=>{
     if(event.key==='mindtrack.auth.generation')lock();
   });
 
   get('accountForm').onsubmit = async event => {
     event.preventDefault();
+    const field = get('studyGender');
+    if (!field.reportValidity()) return;
+    const answer = field.value;
     get('submitAccount').disabled = get('switchAccountMode').disabled = true;
     try {
       client = await cloud.clientReady();
@@ -147,10 +132,11 @@
         if (error) throw error;
         const action = data.session?.user.is_anonymous ? 'upgrade' : 'register';
         await cloud.account(action, { email, password });
+        setMode(false);
       }
       const result = await client.auth.signInWithPassword({ email, password });
       if (result.error) throw Error('Přihlášení se nezdařilo. Zkontroluj přezdívku a heslo nebo zkus připojení znovu.');
-      await open(result.data.session,{afterSignIn:true});
+      await open(result.data.session, answer);
     } catch (error) { status(error.message); }
     finally { get('submitAccount').disabled = get('switchAccountMode').disabled = false; }
   };

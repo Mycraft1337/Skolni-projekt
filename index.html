@@ -7,14 +7,13 @@
   <meta name="description" content="MindTrack — osobní přehled sociálních sítí, spánku a nálady.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=6.4.1">
+  <link rel="stylesheet" href="./styles.css?v=6.4.2">
   <title>MindTrack — digitální pohoda</title>
 </head>
 <body>
   <main id="accountGate" class="login-page" hidden>
     <section class="login-card panel" aria-labelledby="loginTitle">
       <span class="brand"><span class="brand-mark">M</span> MindTrack</span>
-      <div id="credentialsStep">
       <h1 id="loginTitle">Přihlášení</h1>
       <p>Přihlášení slouží jen tobě, abys mohl/a znovu otevřít své zápisy. Zvol si přezdívku, kterou si s tebou nikdo nespojí. Skutečné jméno ani e-mail nevyplňuj.</p>
       <p>Po uložení zápisu vidí autor školního projektu tvoje odpovědi pod náhodným kódem účastníka. Ve výzkumném přehledu se tvoje přezdívka nezobrazuje.</p>
@@ -23,23 +22,17 @@
         <small id="nameHint">3–32 znaků: písmena bez diakritiky, číslice nebo podtržítko.</small>
         <label>Heslo <input id="loginPassword" type="password" autocomplete="current-password" maxlength="72" required></label>
         <small id="signupHint" hidden>Zvol alespoň 10 znaků. Přezdívku a heslo si ulož pro příští přihlášení.</small>
-        <button id="submitAccount" class="button button-primary">Přihlásit se</button>
-      </form>
-      <button id="switchAccountMode" class="text-button" type="button">Vytvořit účet</button>
-      </div>
-      <form id="genderStep" hidden aria-labelledby="genderQuestion">
-        <h1 id="genderQuestion" tabindex="-1">Jsi kluk, nebo holka?</h1>
-        <p id="genderNotice">Odpověď je dobrovolná. Autor studie ji uvidí v Excelu pod tvým kódem účastníka.</p>
-        <label for="studyGender">Tvoje odpověď</label>
+        <label for="studyGender">Jsi kluk, nebo holka? (povinné)</label>
         <select id="studyGender" required aria-describedby="genderNotice">
           <option value="" disabled selected>Vyber odpověď</option>
           <option value="boy">Kluk</option>
           <option value="girl">Holka</option>
           <option value="undisclosed">Nechci uvést</option>
         </select>
-        <button id="saveGender" class="button button-primary">Uložit a pokračovat</button>
-        <button id="genderLogout" class="text-button" type="button">Odhlásit se</button>
+        <small id="genderNotice">Autor studie uvidí odpověď v Excelu pod tvým kódem účastníka.</small>
+        <button id="submitAccount" class="button button-primary">Přihlásit se</button>
       </form>
+      <button id="switchAccountMode" class="text-button" type="button">Vytvořit účet</button>
       <p id="accountStatus" role="status" aria-live="polite"></p>
     </section>
   </main>
@@ -185,11 +178,11 @@
   <button id="closeAccountHelp" class="button button-primary" type="button">Zavřít</button>
 </dialog>
   <script src="./config.js?v=6.0.0"></script>
-  <script src="./core.js?v=6.4.1"></script>
-  <script src="./cloud.js?v=6.4.1"></script>
+  <script src="./core.js?v=6.4.2"></script>
+  <script src="./cloud.js?v=6.4.2"></script>
   <script src="./reminders.js?v=6.0.0"></script>
-  <script src="./extras.js?v=6.4.1"></script>
+  <script src="./extras.js?v=6.4.2"></script>
   <script src="./vendor/supabase-2.49.8.js"></script>
-  <script src="./login.js?v=6.4.1" data-app="./app.js?v=6.4.1"></script>
+  <script src="./login.js?v=6.4.2" data-app="./app.js?v=6.4.2"></script>
 </body>
 </html>

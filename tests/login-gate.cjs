@@ -5,7 +5,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const { webcrypto } = require('node:crypto');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-async function boot(anonymous, author = false, gender = null) {
+async function boot(anonymous, author = false) {
   const dom = new JSDOM(read('index.html'), { url: 'https://example.test/', runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
   const w = dom.window, d = w.document;
   w.localStorage.setItem('mindtrack.auth.v2', 'test session');
@@ -23,8 +23,7 @@ async function boot(anonymous, author = false, gender = null) {
   w.MindTrackCloud = class {
     async clientReady() {
       return {
-        from(table){assert.equal(table,'mindtrack_participants');return {select:()=>({eq:()=>({maybeSingle:async()=>({data:gender?{study_gender:gender}:null})})})};},
-        async rpc(name,args){assert.equal(name,'mindtrack_answer_gender');assert.equal(args.p_owner,'existing');gender=args.p_answer;answers.push(gender);return {error:null};},
+        async rpc(name,args){assert.equal(name,'mindtrack_answer_gender');assert.equal(args.p_owner,'existing');answers.push(args.p_answer);return {error:null};},
         auth: {
         onAuthStateChange(callback) { signOut = () => callback('SIGNED_OUT', null); },
         getSession: async () => ({ data: { session } }),
@@ -49,7 +48,8 @@ async function boot(anonymous, author = false, gender = null) {
   assert.equal(w.localStorage.getItem('another-app'), 'keep');
   assert.equal(d.querySelector('script[src*="app.js"]'), null);
   w.localStorage.setItem('mindtrack.owner.existing','existing');
-  const submit = async password => {
+  const submit = async (password, answer) => {
+    get('studyGender').value = answer;
     get('loginName').value = 'Test_Name';
     get('loginPassword').value = password;
     await get('accountForm').onsubmit({ preventDefault() {} });
@@ -58,26 +58,28 @@ async function boot(anonymous, author = false, gender = null) {
 }
 (async () => {
   const fresh = await boot(false);
-  await fresh.submit('incorrect');
+  assert.equal(fresh.get('studyGender').form, fresh.get('accountForm'));
+  assert.equal(fresh.get('studyGender').validity.valueMissing, true);
+  await fresh.submit('incorrect', 'girl');
+  assert.deepEqual(fresh.answers, []);
   assert.equal(fresh.get('participantApp').hidden, true);
   assert.match(fresh.get('accountStatus').textContent, /nezdařilo/);
   fresh.get('switchAccountMode').click();
-  await fresh.submit('example-password');
+  await fresh.submit('example-password', '');
+  assert.equal(fresh.registration(), undefined);
+  await fresh.submit('example-password', 'girl');
   assert.equal(fresh.registration().action, 'register');
   assert.match(fresh.registration().email, /^[a-f0-9]{64}@login\.mindtrack\.invalid$/);
-  assert.equal(fresh.get('participantApp').hidden,true);
-  assert.equal(fresh.get('genderStep').hidden,false);
-  assert.equal(fresh.get('studyGender').value,'');
-  fresh.get('studyGender').value='girl';
-  await fresh.get('genderStep').onsubmit({preventDefault(){}});
   assert.deepEqual(fresh.answers,['girl']);
   assert.equal(fresh.get('participantApp').hidden, false);
   assert.equal(fresh.get('authorOverviewLink').hidden, true);
   fresh.w.close();
 
-  const author = await boot(false, true,'boy');
-  await author.submit('example-password');
-  assert.equal(author.get('genderStep').hidden,true);
+  const author = await boot(false, true);
+  await author.submit('example-password', '');
+  assert.equal(author.get('participantApp').hidden, true);
+  await author.submit('example-password', 'boy');
+  assert.deepEqual(author.answers, ['boy']);
   assert.equal(author.get('participantApp').hidden,false);
   assert.equal(author.get('authorOverviewLink').hidden, false);
   author.signOut();
@@ -87,10 +89,8 @@ async function boot(anonymous, author = false, gender = null) {
 
   const legacy = await boot(true);
   assert.equal(legacy.get('signupHint').hidden, false);
-  await legacy.submit('example-password');
+  await legacy.submit('example-password', 'undisclosed');
   assert.equal(legacy.registration().action, 'upgrade');
-  legacy.get('studyGender').value='undisclosed';
-  await legacy.get('genderStep').onsubmit({preventDefault(){}});
   assert.deepEqual(legacy.answers,['undisclosed']);
   assert.equal(legacy.w.mindtrackAccount.userId, 'existing');
   legacy.w.close();
