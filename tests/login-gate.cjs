@@ -27,9 +27,9 @@ async function boot(anonymous, author = false) {
         auth: {
         onAuthStateChange(callback) { signOut = () => callback('SIGNED_OUT', null); },
         getSession: async () => ({ data: { session } }),
-        signInWithPassword: async ({password}) => {
+        signInWithPassword: async ({email,password}) => {
           if (password !== 'example-password') return { error: Error('invalid') };
-          session = { user: { id: 'existing', is_anonymous: false, app_metadata: { mindtrack_author: author } }, expires_at: Date.now()/1000 + 300 };
+          session = { user: { id: 'existing', email, is_anonymous: false, app_metadata: { mindtrack_author: author } }, expires_at: Date.now()/1000 + 300 };
           return { data: { session } };
         }
       } };
@@ -59,12 +59,15 @@ async function boot(anonymous, author = false) {
 (async () => {
   const fresh = await boot(false);
   assert.equal(fresh.get('studyGender').form, fresh.get('accountForm'));
-  assert.equal(fresh.get('studyGender').validity.valueMissing, true);
-  await fresh.submit('incorrect', 'girl');
+  assert.equal(fresh.get('signupGender').hidden, true);
+  assert.equal(fresh.get('studyGender').disabled, true);
+  await fresh.submit('incorrect', '');
   assert.deepEqual(fresh.answers, []);
   assert.equal(fresh.get('participantApp').hidden, true);
   assert.match(fresh.get('accountStatus').textContent, /nezdařilo/);
   fresh.get('switchAccountMode').click();
+  assert.equal(fresh.get('signupGender').hidden, false);
+  assert.equal(fresh.get('studyGender').validity.valueMissing, true);
   await fresh.submit('example-password', '');
   assert.equal(fresh.registration(), undefined);
   await fresh.submit('example-password', 'girl');
@@ -76,16 +79,29 @@ async function boot(anonymous, author = false) {
   fresh.w.close();
 
   const author = await boot(false, true);
+  author.get('switchAccountMode').click();
+  author.get('studyGender').value = 'girl';
+  author.get('switchAccountMode').click();
+  assert.equal(author.get('studyGender').value, '');
+  assert.equal(author.get('signupGender').hidden, true);
   await author.submit('example-password', '');
-  assert.equal(author.get('participantApp').hidden, true);
-  await author.submit('example-password', 'boy');
-  assert.deepEqual(author.answers, ['boy']);
+  assert.deepEqual(author.answers, []);
+  assert.equal(author.w.mindtrackAccount.offerReminderSetup, true);
   assert.equal(author.get('participantApp').hidden,false);
   assert.equal(author.get('authorOverviewLink').hidden, false);
   author.signOut();
   assert.equal(author.get('accountGate').hidden, true);
   assert.equal(author.get('participantApp').hidden, true);
   author.w.close();
+
+  const retry = await boot(false);
+  retry.get('switchAccountMode').click();
+  await retry.submit('wrong-first-password', 'boy');
+  assert.equal(retry.get('signupGender').hidden, true);
+  assert.deepEqual(retry.answers, []);
+  await retry.submit('example-password', '');
+  assert.deepEqual(retry.answers, ['boy']);
+  retry.w.close();
 
   const legacy = await boot(true);
   assert.equal(legacy.get('signupHint').hidden, false);

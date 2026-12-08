@@ -7,7 +7,7 @@
   <meta name="description" content="MindTrack — osobní přehled sociálních sítí, spánku a nálady.">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=6.4.2">
+  <link rel="stylesheet" href="./styles.css?v=6.4.3">
   <title>MindTrack — digitální pohoda</title>
 </head>
 <body>
@@ -22,14 +22,16 @@
         <small id="nameHint">3–32 znaků: písmena bez diakritiky, číslice nebo podtržítko.</small>
         <label>Heslo <input id="loginPassword" type="password" autocomplete="current-password" maxlength="72" required></label>
         <small id="signupHint" hidden>Zvol alespoň 10 znaků. Přezdívku a heslo si ulož pro příští přihlášení.</small>
-        <label for="studyGender">Jsi kluk, nebo holka? (povinné)</label>
-        <select id="studyGender" required aria-describedby="genderNotice">
-          <option value="" disabled selected>Vyber odpověď</option>
-          <option value="boy">Kluk</option>
-          <option value="girl">Holka</option>
-          <option value="undisclosed">Nechci uvést</option>
-        </select>
-        <small id="genderNotice">Pohlaví je pro studii důležité, protože pomáhá porovnat výsledky kluků a holek. Autor studie uvidí odpověď v Excelu pod tvým kódem účastníka.</small>
+        <div id="signupGender" hidden>
+          <label for="studyGender">Jsi kluk, nebo holka? (povinné)</label>
+          <select id="studyGender" disabled aria-describedby="genderNotice">
+            <option value="" disabled selected>Vyber odpověď</option>
+            <option value="boy">Kluk</option>
+            <option value="girl">Holka</option>
+            <option value="undisclosed">Nechci uvést</option>
+          </select>
+          <small id="genderNotice">Pohlaví je pro studii důležité, protože pomáhá porovnat výsledky kluků a holek. Autor studie uvidí odpověď v Excelu pod tvým kódem účastníka.</small>
+        </div>
         <button id="submitAccount" class="button button-primary">Přihlásit se</button>
       </form>
       <button id="switchAccountMode" class="text-button" type="button">Vytvořit účet</button>
@@ -178,11 +180,11 @@
   <button id="closeAccountHelp" class="button button-primary" type="button">Zavřít</button>
 </dialog>
   <script src="./config.js?v=6.0.0"></script>
-  <script src="./core.js?v=6.4.2"></script>
-  <script src="./cloud.js?v=6.4.2"></script>
+  <script src="./core.js?v=6.4.3"></script>
+  <script src="./cloud.js?v=6.4.3"></script>
   <script src="./reminders.js?v=6.0.0"></script>
-  <script src="./extras.js?v=6.4.2"></script>
+  <script src="./extras.js?v=6.4.3"></script>
   <script src="./vendor/supabase-2.49.8.js"></script>
-  <script src="./login.js?v=6.4.2" data-app="./app.js?v=6.4.2"></script>
+  <script src="./login.js?v=6.4.3" data-app="./app.js?v=6.4.3"></script>
 </body>
 </html>

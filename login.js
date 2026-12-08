@@ -12,6 +12,10 @@
     get('submitAccount').textContent = register ? 'Vytvořit účet' : 'Přihlásit se';
     get('switchAccountMode').textContent = register ? 'Mám účet – přihlásit se' : 'Vytvořit účet';
     get('signupHint').hidden = !register;
+    get('signupGender').hidden = !register;
+    get('studyGender').disabled = !register;
+    get('studyGender').required = register;
+    if (!register) get('studyGender').value = '';
     get('loginPassword').minLength = register ? 10 : 1;
     get('loginPassword').autocomplete = register ? 'new-password' : 'current-password';
     status('');
@@ -64,11 +68,17 @@
     storage.setItem(marker, 'done');
   }
 
-  async function open(session, answer = null) {
+  async function open(session, afterSignIn = false) {
     if (!session || session.user.is_anonymous !== false || session.expires_at * 1000 <= Date.now()) return;
     const userId = session.user.id;
     const pendingKey = 'mindtrack.pendingGender.' + userId;
-    if (answer !== null) sessionStorage.setItem(pendingKey, answer);
+    // Registration can succeed before the first password sign-in is retried.
+    const signupKey = 'mindtrack.signupGender.' + session.user.email;
+    const signupAnswer = sessionStorage.getItem(signupKey);
+    if (signupAnswer !== null) {
+      sessionStorage.setItem(pendingKey, signupAnswer);
+      sessionStorage.removeItem(signupKey);
+    }
     const pendingAnswer = sessionStorage.getItem(pendingKey);
     const ownerKey = 'mindtrack.owner.' + userId;
     let ownerId = localStorage.getItem(ownerKey);
@@ -90,7 +100,7 @@
     }
     let showDiary;
     const visible = new Promise(resolve => { showDiary = resolve; });
-    window.mindtrackAccount = { userId, ownerId, cloud, visible, offerReminderSetup: pendingAnswer !== null };
+    window.mindtrackAccount = { userId, ownerId, cloud, visible, offerReminderSetup: afterSignIn || pendingAnswer !== null };
     const script = document.createElement('script');
     script.src = appSource;
     await new Promise((resolve, reject) => {
@@ -120,8 +130,8 @@
   get('accountForm').onsubmit = async event => {
     event.preventDefault();
     const field = get('studyGender');
-    if (!field.reportValidity()) return;
-    const answer = field.value;
+    if (signingUp && !field.reportValidity()) return;
+    const answer = signingUp ? field.value : null;
     get('submitAccount').disabled = get('switchAccountMode').disabled = true;
     try {
       client = await cloud.clientReady();
@@ -132,11 +142,12 @@
         if (error) throw error;
         const action = data.session?.user.is_anonymous ? 'upgrade' : 'register';
         await cloud.account(action, { email, password });
+        sessionStorage.setItem('mindtrack.signupGender.' + email, answer);
         setMode(false);
       }
       const result = await client.auth.signInWithPassword({ email, password });
       if (result.error) throw Error('Přihlášení se nezdařilo. Zkontroluj přezdívku a heslo nebo zkus připojení znovu.');
-      await open(result.data.session, answer);
+      await open(result.data.session, true);
     } catch (error) { status(error.message); }
     finally { get('submitAccount').disabled = get('switchAccountMode').disabled = false; }
   };

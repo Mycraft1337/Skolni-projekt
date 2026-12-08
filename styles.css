@@ -42,7 +42,7 @@
 .login-card .brand { color:#17213a; }
 .login-card h1 { margin:24px 0 12px; }
 .login-card p { line-height:1.55; }
-.login-card form, .login-card label { display:grid; gap:8px; }
+.login-card form, .login-card label, #signupGender { display:grid; gap:8px; }
 .login-card form { margin:20px 0 10px; }
 .login-card input, .login-card select { padding:12px; font:inherit; border:1px solid #aeb8cb; border-radius:8px; }
 .login-card small { color:#455167; }
