@@ -27,7 +27,9 @@ function firstStudyWeek(entries){
  async function pages(table,request){
   const all=[];
   for(let offset=0;request===generation;offset+=500){
-   const {data,error}=await client.functions.invoke('mindtrack-account',{body:{action:'research',table,offset}});
+   const {data,error}=table==='participants'
+    ?await client.functions.invoke('mindtrack-study-participants',{body:{offset}})
+    :await client.functions.invoke('mindtrack-account',{body:{action:'research',table,offset}});
    if(request!==generation)return [];
    if(error){
     if([401,403].includes(error.context?.status))leave();
@@ -94,10 +96,12 @@ function firstStudyWeek(entries){
   if(key==='before_bed')return value?'Ano':'Ne';
   return Number(value);
  }
- function studyExport(workbook){
+ const genderLabels={boy:'Kluk',girl:'Holka',undisclosed:'Nechci uvést'};
+ function genderLabel(person){return genderLabels[person?.study_gender]??null;}
+ function studyExport(workbook,genders){
   const summary=addSheet(workbook,'Přehled studie',[
    ['Kód účastníka',40],['Stav',24],['Řada dní (max. 7)',22],
-   ['Od',16],['Do',16],['Úplné dvojice',19]
+   ['Od',16],['Do',16],['Úplné dvojice',19],['Pohlaví (dobrovolné)',24]
   ]);
   const byPerson=new Map([[ownerId,[]]]);
   for(const person of people)if(!byPerson.has(person.user_id))byPerson.set(person.user_id,[]);
@@ -110,20 +114,20 @@ function firstStudyWeek(entries){
    const {days,longest}=firstStudyWeek(entries);
    const name=id===ownerId?'admin':id;
    if(!days.length){
-    summary.addRow([name,'Čeká na 7 dní',longest]);
+    summary.addRow([name,'Čeká na 7 dní',longest,null,null,null,genders.get(id)]);
     continue;
    }
    const complete=days.filter(row=>row.social_minutes!=null&&row.sleep_hours!=null).length;
-   const result=summary.addRow([name,'Zařazeno',7,responseValue(days[0],'day'),responseValue(days[6],'day'),complete]);
+   const result=summary.addRow([name,'Zařazeno',7,responseValue(days[0],'day'),responseValue(days[6],'day'),complete,genders.get(id)]);
    result.getCell(4).numFmt=result.getCell(5).numFmt='dd.mm.yyyy';
    responses.push(...days);
   }
   return responses;
  }
- function fullExport(workbook){
+ function fullExport(workbook,genders){
   const {data,period}=overview();
-  const summary=addSheet(workbook,'Přehled – '+period+' dní',overviewHeaders.map((label,i)=>[label,i===0?40:20]));
-  summary.addRows(data);
+  const summary=addSheet(workbook,'Přehled – '+period+' dní',[...overviewHeaders,'Pohlaví (dobrovolné)'].map((label,i)=>[label,i===0?40:24]));
+  for(const row of data)summary.addRow([...row,genders.get(row[0]==='admin'?ownerId:row[0])]);
   return [...rows.filter(r=>r.user_id===ownerId),...rows.filter(r=>r.user_id!==ownerId)];
  }
  async function exportWorkbook(study){
@@ -134,10 +138,11 @@ function firstStudyWeek(entries){
    await import('./vendor/exceljs-4.4.0.min.js');
    if(request!==generation||!authorId)return;
    const workbook=new window.ExcelJS.Workbook();
-   const ordered=study?studyExport(workbook):fullExport(workbook);
-   const responses=addSheet(workbook,study?'Odpovědi za 7 dní':'Všechny odpovědi',responseColumns.map(([,label,width])=>[label,width]));
+   const genders=new Map(people.map(person=>[person.user_id,genderLabel(person)]));
+   const ordered=study?studyExport(workbook,genders):fullExport(workbook,genders);
+   const responses=addSheet(workbook,study?'Odpovědi za 7 dní':'Všechny odpovědi',[...responseColumns.map(([,label,width])=>[label,width]),['Pohlaví (dobrovolné)',24]]);
    for(const row of ordered){
-    const added=responses.addRow(responseColumns.map(([key])=>responseValue(row,key)));
+    const added=responses.addRow([...responseColumns.map(([key])=>responseValue(row,key)),genders.get(row.user_id)]);
     responseColumns.forEach(([key],i)=>{
      if(row[key]==null)return;
      if(key==='day')added.getCell(i+1).numFmt='dd.mm.yyyy';

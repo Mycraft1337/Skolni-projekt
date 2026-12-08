@@ -3,7 +3,7 @@
   const get = id => document.getElementById(id);
   const cloud = new MindTrackCloud(window.MINDTRACK_CONFIG);
   let client, signingUp = false, activeUser = null, expiryTimer;
-  let reloading = false;
+  let reloading = false, profileSession = null;
   const status = message => { get('accountStatus').textContent = message; };
 
   function setMode(register) {
@@ -64,7 +64,7 @@
     storage.setItem(marker, 'done');
   }
 
-  async function open(session) {
+  async function open(session, answered = false) {
     if (!session || session.user.is_anonymous !== false || session.expires_at * 1000 <= Date.now()) return;
     const userId = session.user.id;
     const ownerKey = 'mindtrack.owner.' + userId;
@@ -78,6 +78,21 @@
     if (current.data.session?.user.id !== userId) throw Error('Přihlášení se změnilo. Zkus to znovu.');
     activeUser = userId;
     checkSession(current.data.session);
+    if (!answered && navigator.onLine !== false) {
+      const {data, error} = await client.from('mindtrack_participants').select('study_gender').eq('user_id',ownerId).maybeSingle();
+      if (reloading) return;
+      if (!error && !data?.study_gender) {
+        profileSession = {session, ownerId};
+        get('genderStep').closest('section').setAttribute('aria-labelledby','genderQuestion');
+        get('credentialsStep').hidden = true;
+        get('genderStep').hidden = false;
+        get('accountGate').hidden = false;
+        get('genderQuestion').focus();
+        status('');
+        return;
+      }
+      // A cached login must still open the diary when the server is unreachable.
+    }
     let showDiary;
     const visible = new Promise(resolve => { showDiary = resolve; });
     window.mindtrackAccount = { userId, ownerId, cloud, visible };
@@ -92,6 +107,7 @@
     get('accountForm').reset();
     get('accountGate').hidden = true;
     get('participantApp').hidden = false;
+    profileSession = null;
     showDiary();
   }
 
@@ -102,7 +118,19 @@
   }
 
   get('switchAccountMode').onclick = () => setMode(!signingUp);
-  get('logout').onclick = () => { cloud.signOutDevice(); lock(); };
+  get('genderStep').onsubmit = async event => {
+    event.preventDefault();
+    if (!profileSession || get('saveGender').disabled) return;
+    const {session, ownerId} = profileSession;
+    get('saveGender').disabled = true;
+    try {
+      const {error} = await client.rpc('mindtrack_answer_gender',{p_owner:ownerId,p_answer:get('studyGender').value});
+      if (error) throw error;
+      if (!reloading) await open(session,true);
+    } catch { status('Odpověď se nepodařilo uložit. Zkontroluj připojení a zkus to znovu.'); }
+    finally { get('saveGender').disabled = false; }
+  };
+  get('genderLogout').onclick = get('logout').onclick = () => { cloud.signOutDevice(); lock(); };
   window.addEventListener('storage',event=>{
     if(event.key==='mindtrack.auth.generation')lock();
   });

@@ -20,11 +20,12 @@ async function boot(session, withAdminEntry = false) {
           onAuthStateChange: cb => { onAuthChange = cb; }
         },
         functions: { invoke: async (name, { body }) => {
-          assert.equal(name, 'mindtrack-account');
-          assert.equal(body.action, 'research');
-          calls.push(body.table);
+          const table=name==='mindtrack-study-participants'?'participants':body.table;
+          if(table==='entries'){assert.equal(name,'mindtrack-account');assert.equal(body.action,'research');}
+          else assert.equal(name,'mindtrack-study-participants');
+          calls.push(table);
           const day = w.MindTrackCore.yesterday();
-          const row = body.table === 'participants' ? { user_id: 'test', consent_at: w.MindTrackCore.today() + 'T09:00:00Z' } :
+          const row = table === 'participants' ? { user_id: 'test', consent_at: w.MindTrackCore.today() + 'T09:00:00Z' } :
             { user_id: 'test', day, social_minutes: 60, mood: 3, sleep_hours: 8, sleep_quality: 4 };
           const rows = withAdminEntry ? [row, {...row, user_id:'author-diary-id'}] : [row];
           return { data: { rows } };
