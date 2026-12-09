@@ -79,6 +79,18 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   assert.ok(!w.document.querySelector('[data-calendar="2020-01-02"]').disabled);
   get('historyMonth').value='2019-12';w.renderCalendar();
   assert.equal(get('calendar').children.length,0);
+  core.today=()=> '2026-12-31';w.updateDay();
+  get('historyMonth').value='2026-12';
+  core.today=()=> '2027-01-01';w.updateDay();
+  assert.equal(get('historyMonth').value,'2027-01');
+  assert.ok(w.document.querySelector('[data-calendar="2027-01-01"]'));
+  get('historyMonth').value='2026-11';
+  core.today=()=> '2027-02-01';w.updateDay();
+  assert.equal(get('historyMonth').value,'2026-11');
+  for(const year of ['2025','2026']){
+    assert.ok(w.entryRow({...entry,date:year+'-11-29'}).includes('29. 11. '+year+'<'));
+  }
+  core.today=actualToday;w.updateDay();
   // Keep the queued delete even if the participant starts the same day again offline.
   await flush();
   cloud.identify=cloud.upload=async()=>{throw Error('offline');};

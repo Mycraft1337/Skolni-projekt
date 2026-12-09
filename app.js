@@ -297,7 +297,11 @@ function updateDay(){
  if(today===displayedToday)return;
  displayedToday=today;
  $('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');
- $('date').max=today;$('historyMonth').max=today.slice(0,7);
+ $('date').max=today;
+ const month=$('historyMonth');
+ const wasCurrent=month.value===month.max;
+ month.max=today.slice(0,7);
+ if(wasCurrent)month.value=month.max;
  if(followsToday&&!activePeriod)$('date').value=today;
  refreshStatus();
 }
@@ -349,7 +353,7 @@ function counted(n,one,few,many){
 }
 function recordCount(n){return counted(n,'záznam','záznamy','záznamů');}
 function renderDashboard(){const list=recentDays();for(const [id,key,formatter] of [['avgSocial','socialMinutes',minutesLabel],['avgSleep','sleepHours',hoursLabel],['avgMood','mood',v=>moodFormat.format(v)+' / 5']]){const v=average(list,key);$(id).textContent=v===null?'—':formatter(v);}$('entryCount').textContent=list.filter(e=>C.hasMorning(e)&&C.hasEvening(e)).length;for(const [id,key] of [['socialCount','socialMinutes'],['sleepCount','sleepHours'],['moodCount','mood']])$(id).textContent=counted(list.filter(e=>e[key]!=null).length,'odpověď','odpovědi','odpovědí');$('trendChart').innerHTML=makeChart(list);renderInsights(list);$('recentEntries').innerHTML=entries.slice(0,4).map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
-function entryRow(e){return `<div class="entry-row"><div>${esc(formatDate(e.date))}<small class="entry-sub">Den a následující noc · ${entrySyncLabel(e)}</small></div><div>${e.socialMinutes==null?'—':minutesLabel(e.socialMinutes)}<small> na sítích</small></div><div>${e.sleepHours==null?'—':hoursLabel(e.sleepHours)}<small> spánek${e.sleepQuality==null?'':` (${e.sleepQuality}/5)`}</small></div><div>Nálada ${e.mood==null?'—':e.mood+'/5'}</div><div class="row-actions"><button class="text-button" data-edit="${esc(e.date)}" data-period="evening">Večer</button><button class="text-button" data-edit="${esc(e.date)}" data-period="morning" ${e.date>=C.today()?'disabled title="Zapiš až následující ráno"':''}>Noc / ráno</button><button class="icon-button" data-delete="${esc(e.date)}" aria-label="Smazat">×</button></div></div>`;}
+function entryRow(e){return `<div class="entry-row"><div>${esc(formatDate(e.date,{day:"numeric",month:"numeric",year:"numeric"}))}<small class="entry-sub">Den a následující noc · ${entrySyncLabel(e)}</small></div><div>${e.socialMinutes==null?'—':minutesLabel(e.socialMinutes)}<small> na sítích</small></div><div>${e.sleepHours==null?'—':hoursLabel(e.sleepHours)}<small> spánek${e.sleepQuality==null?'':` (${e.sleepQuality}/5)`}</small></div><div>Nálada ${e.mood==null?'—':e.mood+'/5'}</div><div class="row-actions"><button class="text-button" data-edit="${esc(e.date)}" data-period="evening">Večer</button><button class="text-button" data-edit="${esc(e.date)}" data-period="morning" ${e.date>=C.today()?'disabled title="Zapiš až následující ráno"':''}>Noc / ráno</button><button class="icon-button" data-delete="${esc(e.date)}" aria-label="Smazat">×</button></div></div>`;}
 function renderHistory(){renderCalendar();$('historyCount').textContent=recordCount(entries.length);$('historyEntries').innerHTML=entries.map(entryRow).join('')||'Zatím nejsou záznamy.';wireRows();}
 function wireRows(){
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{
@@ -474,7 +478,7 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.4.4';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.4.5';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 $('topAdd').onclick=$('historyAdd').onclick=()=>navigate('entry');$('viewHistory').onclick=()=>navigate('history');$('cancelEntry').onclick=()=>navigate('entry',followsToday?undefined:$('date').value,null,'replace');
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}navigate('entry',$('date').value);};
