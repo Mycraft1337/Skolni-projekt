@@ -52,7 +52,8 @@ function firstStudyWeek(entries){
  const pragueDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Prague',year:'numeric',month:'2-digit',day:'2-digit'});
  function overview(){
   const period=Number($('researchRange').value),end=C.yesterday(),start=C.shiftDay(end,1-period);
-  const index=new Map(rows.map(row=>[row.user_id+':'+row.day,row]));
+  const periodRows=rows.filter(row=>row.day>=start&&row.day<=end);
+  const index=new Map(periodRows.map(row=>[row.user_id+':'+row.day,row]));
   const admin=people.find(person=>person.user_id===ownerId);
   const ordered=[admin||{user_id:ownerId},...people.filter(person=>person.user_id!==ownerId)];
   const data=ordered.map(person=>{
@@ -66,11 +67,11 @@ function firstStudyWeek(entries){
    }
    return [person.user_id===ownerId?'admin':person.user_id,complete,missingMorning,missingEvening];
   });
-  return {data,start,end,period};
+  return {data,start,end,period,entryCount:periodRows.length};
  }
  function render(){
-  const {data,start,end}=overview();
-  $('researchSummary').textContent='Počet zapojených účastníků: '+people.length+' · počet zápisů: '+rows.length+' · období '+start+' až '+end;
+  const {data,start,end,entryCount}=overview();
+  $('researchSummary').textContent='Počet zapojených účastníků: '+people.length+' · počet zápisů v období: '+entryCount+' · období '+start+' až '+end;
   const body=$('researchRows');body.replaceChildren();
   for(const values of data){
    const tr=document.createElement('tr');

@@ -73,7 +73,8 @@ async function boot(anonymous, author = false) {
   await fresh.submit('example-password', 'girl');
   assert.equal(fresh.registration().action, 'register');
   assert.match(fresh.registration().email, /^[a-f0-9]{64}@login\.mindtrack\.invalid$/);
-  assert.deepEqual(fresh.answers,['girl']);
+  assert.equal(fresh.registration().studyGender, 'girl');
+  assert.deepEqual(fresh.answers, []);
   assert.equal(fresh.get('participantApp').hidden, false);
   assert.equal(fresh.get('authorOverviewLink').hidden, true);
   fresh.w.close();
@@ -100,14 +101,16 @@ async function boot(anonymous, author = false) {
   assert.equal(retry.get('signupGender').hidden, true);
   assert.deepEqual(retry.answers, []);
   await retry.submit('example-password', '');
-  assert.deepEqual(retry.answers, ['boy']);
+  assert.equal(retry.registration().studyGender, 'boy');
+  assert.deepEqual(retry.answers, []);
   retry.w.close();
 
   const legacy = await boot(true);
   assert.equal(legacy.get('signupHint').hidden, false);
   await legacy.submit('example-password', 'undisclosed');
   assert.equal(legacy.registration().action, 'upgrade');
-  assert.deepEqual(legacy.answers,['undisclosed']);
+  assert.equal(legacy.registration().studyGender, 'undisclosed');
+  assert.deepEqual(legacy.answers, []);
   assert.equal(legacy.w.mindtrackAccount.userId, 'existing');
   legacy.w.close();
   console.log('Login gate: passed (signed out, refused password, nickname signup, legacy session upgrade)');

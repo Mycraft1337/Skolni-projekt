@@ -6,7 +6,9 @@ function check(r){if(r.error)throw Error('database');return r.data;}
 async function owner(id){return check(await db.from('mindtrack_device_links').select('owner_id').eq('device_id',id).maybeSingle())?.owner_id||id;}
 async function digest(code){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code)))].map(b=>b.toString(16).padStart(2,'0')).join('');}
 async function register(req, body) {
- const {email,password}=body;
+ const {email,password,studyGender}=body;
+ if(!['boy','girl','undisclosed'].includes(studyGender))
+  return reply({error:'Pro registraci obnov stránku a vyber odpověď na otázku o pohlaví.'},400);
  if(typeof email!=='string'||!/^[0-9a-f]{64}@login\.mindtrack\.invalid$/.test(email)||
     typeof password!=='string'||password.length<10||new TextEncoder().encode(password).length>72)
   return reply({error:'Zkontroluj přezdívku a délku hesla (10 až 72 bajtů).'},400);
@@ -26,7 +28,7 @@ async function register(req, body) {
  if(!check(await db.rpc('mindtrack_allow_registration',{p_bucket:bucket}))||
     !check(await db.rpc('mindtrack_allow_registration',{p_bucket:'global'})))
   return reply({error:'Příliš mnoho registrací. Zkus to za deset minut.'},429);
- const credentials={email,password,email_confirm:true};
+ const credentials={email,password,email_confirm:true,app_metadata:{mindtrack_signup_answer:studyGender}};
  const result=legacyId?await db.auth.admin.updateUserById(legacyId,credentials):await db.auth.admin.createUser(credentials);
  if(result.error)return reply({error:'Účet se nepodařilo vytvořit. Zkus jinou přezdívku nebo se přihlas.'},400);
  return reply({ok:true});

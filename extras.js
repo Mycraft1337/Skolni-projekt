@@ -11,7 +11,7 @@ function renderCalendar(){
 }
 function initExtras(){
  $('historyMonth').min='2020-01';$('historyMonth').max=$('historyMonth').value=C.today().slice(0,7);$('historyMonth').onchange=renderCalendar;renderCalendar();
- $('showGuide').onclick=()=>$('guideDialog').showModal();$('closeGuide').onclick=()=>{localStorage.setItem('mindtrack.guide.v1','done');$('guideDialog').close();};
+ $('showGuide').onclick=()=>$('guideDialog').showModal();$('closeGuide').onclick=()=>$('guideDialog').close();
  const offerKey='mindtrack.reminderOffer.v1.'+window.mindtrackAccount.userId;
  const offer=$('reminderOffer');
  function offerReminders(){
@@ -27,7 +27,9 @@ function initExtras(){
  }
  if(!localStorage.getItem('mindtrack.guide.v1')){
   $('guideDialog').addEventListener('close',()=>{
-   if(!$('participantApp').hidden)offerReminders();
+   if($('participantApp').hidden)return;
+   localStorage.setItem('mindtrack.guide.v1','done');
+   offerReminders();
   },{once:true});
   $('guideDialog').showModal();
  }else offerReminders();

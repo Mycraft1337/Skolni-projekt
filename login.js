@@ -72,7 +72,7 @@
     if (!session || session.user.is_anonymous !== false || session.expires_at * 1000 <= Date.now()) return;
     const userId = session.user.id;
     const pendingKey = 'mindtrack.pendingGender.' + userId;
-    // Registration can succeed before the first password sign-in is retried.
+    // Recover a pending signup from versions up to 6.4.3.
     const signupKey = 'mindtrack.signupGender.' + session.user.email;
     const signupAnswer = sessionStorage.getItem(signupKey);
     if (signupAnswer !== null) {
@@ -141,8 +141,7 @@
         const { data, error } = await client.auth.getSession();
         if (error) throw error;
         const action = data.session?.user.is_anonymous ? 'upgrade' : 'register';
-        await cloud.account(action, { email, password });
-        sessionStorage.setItem('mindtrack.signupGender.' + email, answer);
+        await cloud.account(action, { email, password, studyGender: answer });
         setMode(false);
       }
       const result = await client.auth.signInWithPassword({ email, password });

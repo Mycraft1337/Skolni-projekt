@@ -28,6 +28,7 @@ async function boot(session, withAdminEntry = false) {
           const row = table === 'participants' ? { user_id: 'test', consent_at: w.MindTrackCore.today() + 'T09:00:00Z' } :
             { user_id: 'test', day, social_minutes: 60, mood: 3, sleep_hours: 8, sleep_quality: 4 };
           const rows = withAdminEntry ? [row, {...row, user_id:'author-diary-id'}] : [row];
+          if(table==='entries') rows.push({...row, day:w.MindTrackCore.shiftDay(day,-7), sleep_hours:null});
           return { data: { rows } };
         } }
       };
@@ -49,6 +50,10 @@ async function boot(session, withAdminEntry = false) {
   assert.equal(author.get('researchContent').hidden, false);
   assert.deepEqual(author.calls, ['participants', 'entries']);
   assert.deepEqual(Array.from(author.get('researchRows').querySelectorAll('td'), cell => cell.textContent), ['admin','0','0','0','test','1','0','0']);
+  assert.match(author.get('researchSummary').textContent, /počet zápisů v období: 1 ·/);
+  author.get('researchRange').value='14';
+  author.get('researchRange').onchange();
+  assert.match(author.get('researchSummary').textContent, /počet zápisů v období: 2 ·/);
   // The study export uses diary dates, including partial check-ins and a genuine zero.
   const day=n=>author.w.MindTrackCore.shiftDay('2024-02-26',n);
   const diary=[0,1,3,4,5,6,7,8,9,10,11].reverse().map(n=>({
