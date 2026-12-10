@@ -13,6 +13,8 @@ async function boot(anonymous, author = false) {
   w.sessionStorage.setItem('mindtrack.drafts.v4.old', 'test draft');
   w.localStorage.setItem('another-app', 'keep');
   const get = id => d.getElementById(id);
+  Object.defineProperty(w.navigator,'serviceWorker',{value:new w.EventTarget()});
+  w.eval(read('core.js'));
   const loader = d.querySelector('script[data-app]');
   Object.defineProperty(d, 'currentScript', { value: loader });
   Object.defineProperty(w, 'crypto', { value: webcrypto });
@@ -61,6 +63,10 @@ async function boot(anonymous, author = false) {
   assert.equal(fresh.get('studyGender').form, fresh.get('accountForm'));
   assert.equal(fresh.get('signupGender').hidden, true);
   assert.equal(fresh.get('studyGender').disabled, true);
+  fresh.w.navigator.serviceWorker.dispatchEvent(new fresh.w.MessageEvent('message',{
+    data:{type:'mindtrack-open',period:'morning',day:'2026-03-15'}
+  }));
+  assert.equal(fresh.w.location.search,'?checkin=morning&day=2026-03-15');
   await fresh.submit('incorrect', '');
   assert.deepEqual(fresh.answers, []);
   assert.equal(fresh.get('participantApp').hidden, true);

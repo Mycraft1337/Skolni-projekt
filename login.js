@@ -6,6 +6,21 @@
   let reloading = false;
   const status = message => { get('accountStatus').textContent = message; };
 
+  // The service worker can focus this tab while it still shows the login form.
+  navigator.serviceWorker?.addEventListener('message', event => {
+    const { type, period, day } = event.data || {};
+    if (type !== 'mindtrack-open' || !['morning', 'evening'].includes(period)) return;
+    if (!get('participantApp').hidden && window.mindtrackAccount?.openReminder) {
+      window.mindtrackAccount.openReminder(period, day);
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('checkin', period);
+    if (MindTrackCore.validDate(day)) url.searchParams.set('day', day);
+    else url.searchParams.delete('day');
+    history.replaceState(history.state, '', url);
+  });
+
   function setMode(register) {
     signingUp = register;
     get('loginTitle').textContent = register ? 'Vytvoření účtu' : 'Přihlášení';

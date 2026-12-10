@@ -478,7 +478,7 @@ function renderInsights(list) {
   $("insights").innerHTML=insights.slice(0,4).map(i=>`<div class="insight-card"><span class="insight-symbol">${i[0]}</span><div><strong>${i[1]}</strong><p>${i[2]}</p></div></div>`).join("");
 }
 
-$('appVersion').textContent='v6.4.6';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
+$('appVersion').textContent='v6.4.7';$('todayLabel').textContent=new Date().toLocaleDateString('cs-CZ');$('rangeLabel').textContent='Posledních 7 dokončených dní';$('rangeDays').onchange=()=>{rangeDays=Number($('rangeDays').value);$('rangeLabel').textContent='Posledních '+rangeDays+' dokončených dní';renderDashboard();};
 document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 $('topAdd').onclick=$('historyAdd').onclick=()=>navigate('entry');$('viewHistory').onclick=()=>navigate('history');$('cancelEntry').onclick=()=>navigate('entry',followsToday?undefined:$('date').value,null,'replace');
 $('date').onchange=()=>{if(!C.validDate($('date').value)||$('date').value>C.today()||$('date').value<'2020-01-02'){$('date').value=C.today();}navigate('entry',$('date').value);};
@@ -624,16 +624,21 @@ renderDashboard();
 const reminderController=new MindTrackReminders(cloud,()=>state.ownerId,id=>{state.ownerId=id;});
 function openNotification(period,day){if(!['morning','evening'].includes(period))return;if(!C.validDate(day)||day>C.today()||day<'2020-01-02')day=C.today();navigate('entry',day,period);}
 function openDiary(){
+ window.mindtrackAccount.openReminder=openNotification;
+ const url=new URL(location.href);
+ const period=url.searchParams.get('checkin'),day=url.searchParams.get('day');
+ if(period!==null){
+  url.searchParams.delete('checkin');url.searchParams.delete('day');
+  history.replaceState(history.state,'',url);
+ }
  const restoredRoute=restoreRoute(history.state?.mindtrack);
  if(!restoredRoute)navigate('entry',undefined,null,'replace');
- const deepLink=new URLSearchParams(location.search);
- if(!restoredRoute)openNotification(deepLink.get('checkin'),deepLink.get('day'));
+ openNotification(period,day);
  if(hasPending()||state.ownerId||cloud.hasSavedSession)restoreCloud();
  initExtras();
 }
 if(window.mindtrackAccount.visible)window.mindtrackAccount.visible.then(openDiary);
 else openDiary();
-if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='mindtrack-open')openNotification(e.data.period,e.data.day);});
 if('serviceWorker'in navigator)(async()=>{
  try{const reg=await navigator.serviceWorker.register('./sw.js');const offer=()=>{$('updateNotice').hidden=false;$('applyUpdate').onclick=()=>{if(reg.waiting){reg.waiting.postMessage({type:'activate-update'});}else location.reload();};};if(reg.waiting)offer();reg.addEventListener('updatefound',()=>{const w=reg.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)offer();});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!$('updateNotice').hidden)location.reload();});await reg.update();}catch{}
 })();
