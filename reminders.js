@@ -1,43 +1,67 @@
 /* Optional Web Push. No permission prompt until the user presses Save/Enable. */
 window.MindTrackReminders=class {
  constructor(cloud,getOwner,setOwner){
-  this.cloud=cloud;this.getOwner=getOwner;this.setOwner=setOwner;this.busy=false;
+  this.cloud=cloud;this.getOwner=getOwner;this.setOwner=setOwner;this.busy=false;this.openRequest=0;
   this.$=id=>document.getElementById(id);
   this.$('reminderSettings').onclick=()=>this.open();
-  this.$('closeReminders').onclick=()=>{if(!this.busy)this.$('reminderDialog').close();};
+  this.$('closeReminders').onclick=()=>this.$('reminderDialog').close();
+  this.$('reminderDialog').oncancel=e=>{if(this.$('closeReminders').disabled)e.preventDefault();};
   this.$('reminderForm').onsubmit=e=>{e.preventDefault();this.save();};
   this.$('disableReminders').onclick=()=>this.disable();
   this.$('testReminder').onclick=()=>this.test();
-  for(const p of ['morning','evening'])this.$(p+'ReminderEnabled').onchange=()=>this.$(p+'ReminderTime').disabled=!this.$(p+'ReminderEnabled').checked;
+  for(const p of ['morning','evening'])this.$(p+'ReminderEnabled').onchange=()=>this.lock(false);
  }
  supported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;}
- message(s){this.$('reminderMessage').textContent=s;}
- lock(value){this.busy=value;for(const id of ['saveReminders','disableReminders','testReminder','closeReminders'])this.$(id).disabled=value;}
+ message(s){
+  const help=this.supported()?'':' Tento prohlížeč oznámení nepodporuje. Na iPhonu otevři aplikaci z plochy.';
+  this.$('reminderMessage').textContent=s+help;
+ }
+ lock(busy,loading=false){
+  this.busy=busy;
+  const cannotConfigure=busy||!this.supported();
+  for(const p of ['morning','evening']){
+   const enabled=this.$(p+'ReminderEnabled');
+   enabled.disabled=cannotConfigure;
+   this.$(p+'ReminderTime').disabled=cannotConfigure||!enabled.checked;
+  }
+  this.$('saveReminders').disabled=this.$('testReminder').disabled=cannotConfigure;
+  this.$('disableReminders').disabled=busy;
+  this.$('closeReminders').disabled=busy&&!loading;
+ }
  async api(action,extra={},create=false){
   await this.cloud.identify(this.getOwner(),create);this.setOwner(this.cloud.userId);
   const {data,error}=await this.cloud.client.functions.invoke('mindtrack-push',{body:{action,...extra}});
   if(error){let message;try{message=(await error.context.json()).error;}catch{}throw Error(message||'Připojení se nepodařilo. Zkus to znovu online.');}
   if(data?.error)throw Error(data.error);return data;
  }
- setFields(s){for(const p of ['morning','evening']){this.$(p+'ReminderEnabled').checked=!!s[p];this.$(p+'ReminderTime').value=s[p]?.slice(0,5)||(p==='morning'?'08:00':'20:00');this.$(p+'ReminderTime').disabled=!s[p];}}
+ setFields(s){for(const p of ['morning','evening']){this.$(p+'ReminderEnabled').checked=!!s[p];this.$(p+'ReminderTime').value=s[p]?.slice(0,5)||(p==='morning'?'08:00':'20:00');}}
  async registration(){
   await navigator.serviceWorker.register('./sw.js');
   return Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('Aplikace se ještě připravuje. Obnov stránku a zkus to znovu.')),15000))]);
  }
  async open(){
+  const request=++this.openRequest;
   this.$('reminderDialog').showModal();
   this.setFields({morning:'08:00',evening:'20:00'});
   this.$('reminderTimezone').textContent=Intl.DateTimeFormat().resolvedOptions().timeZone;
   const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   this.$('iosPushHelp').hidden=!(ios&&!window.matchMedia('(display-mode: standalone)').matches&&!navigator.standalone);
-  this.$('saveReminders').disabled=!this.supported();
-  this.$('testReminder').disabled=!this.supported();
-  this.message(this.supported()?'Připomínky jsou volitelné. Aktivují se až po uložení a povolení oznámení.':'Tento prohlížeč oznámení nepodporuje. Na iPhonu otevři aplikaci z plochy.');
-  if(this.getOwner()){
-   this.lock(true);
-   try{const r=await this.api('status');if(r.settings){this.setFields(r.settings);this.message('Připomínky jsou zapnuté. Uložené časové pásmo: '+r.settings.timezone+'. Uložením použiješ aktuální pásmo zařízení.');}else this.message('Připomínky jsou vypnuté.');}
-   catch(e){this.message(e.message);}finally{this.lock(false);this.$('saveReminders').disabled=!this.supported();this.$('testReminder').disabled=!this.supported();}
+  if(!this.getOwner()){
+   this.lock(false);
+   this.message('Připomínky jsou volitelné.');
+   return;
   }
+  this.lock(true,true);
+  this.message('Načítám nastavení připomínek…');
+  try{
+   const {settings}=await this.api('status');
+   if(request!==this.openRequest)return;
+   if(settings){
+    this.setFields(settings);
+    this.message('Připomínky jsou zapnuté. Uložené časové pásmo: '+settings.timezone+'. Uložením použiješ aktuální pásmo zařízení.');
+   }else this.message('Připomínky jsou vypnuté.');
+  }catch(e){if(request===this.openRequest)this.message(e.message);}
+  finally{if(request===this.openRequest)this.lock(false);}
  }
  async save(){
   if(this.busy||!this.supported())return;
@@ -67,5 +91,5 @@ window.MindTrackReminders=class {
    this.message(serverError?'Odběr v zařízení byl vypnut. Nastavení na serveru se nepodařilo smazat; zopakuj vypnutí online.':'Připomínky jsou vypnuté.');
   }catch(e){this.message('Vypnutí se nepodařilo dokončit: '+e.message);}finally{this.lock(false);}
  }
- async test(){if(this.busy)return;this.lock(true);try{await this.api('test');this.message('Zkušební oznámení bylo předáno doručovací službě. Zkontroluj oznámení telefonu.');}catch(e){this.message(e.message);}finally{this.lock(false);}}
+ async test(){if(this.busy||!this.supported())return;this.lock(true);try{await this.api('test');this.message('Zkušební oznámení bylo předáno doručovací službě. Zkontroluj oznámení telefonu.');}catch(e){this.message(e.message);}finally{this.lock(false);}}
 };
